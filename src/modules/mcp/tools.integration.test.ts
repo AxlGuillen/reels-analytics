@@ -351,4 +351,19 @@ describe.skipIf(!hasCreds)("MCP tools contra datos reales", () => {
     },
     TIMEOUT,
   );
+
+  test(
+    "get_audience_activity y get_studio_daily responden por cuenta aunque no haya importaciones",
+    async () => {
+      const activity = await tools.getAudienceActivity({ account: "@axelsine13", platform: "tiktok" });
+      expect(activity.accounts).toHaveLength(1);
+      expect(activity.accounts[0]!.hours).toHaveLength(24);
+      const daily = await tools.getStudioDaily({ account: "@axelsine13", platform: "tiktok", sinceDays: 14 });
+      expect(daily.accounts).toHaveLength(1);
+      const acc = daily.accounts[0]!;
+      expect(acc.studioDays).toBe(acc.days.length);
+      if (acc.studioDays === 0) expect(acc.totals).toBeNull();
+    },
+    TIMEOUT,
+  );
 });

@@ -56,6 +56,8 @@ import {
 } from "@/modules/analytics/timeseries";
 import { readComments } from "@/modules/comments/read";
 import { countMentions, mentions, normalizeText } from "@/modules/comments/text";
+import { audienceByHour } from "@/modules/studio/activity";
+import { readFollowerActivity, readStudioDaily } from "@/modules/studio/read";
 import { metaKey, readVideoMeta, type VideoMeta } from "@/modules/vault/read";
 
 /**
@@ -1089,5 +1091,114 @@ export async function searchComments(params: {
         publishedAt: c.video.publishedAt,
       },
     })),
+  };
+}
+
+
+// ------------------------------------------------------ TikTok Studio
+
+const STUDIO_DEFAULT_DAYS = 56;
+
+const daysAgoKey = (days: number) =>
+  dayKey(new Date(Date.now() - days * 86_400_000), CREATOR_TIMEZONE);
+
+/**
+ * Cuándo está conectada la audiencia (FollowerActivity importado de TikTok
+ * Studio), por cuenta. Distinto de `bestPublishSlotByHistory`, que mide cuándo
+ * rindió lo publicado.
+ */
+export async function getAudienceActivity(
+  params: { platform?: Platform; account?: string; sinceDays?: number } = {},
+) {
+  const sinceDays = params.sinceDays ?? STUDIO_DEFAULT_DAYS;
+  const scope = await scopeFor({ platform: params.platform ?? "tiktok", account: params.account });
+  const accounts = await resolveAccounts(scope);
+  const sinceDay = daysAgoKey(sinceDays);
+
+  const results = await Promise.all(
+    accounts.map(async (a) => ({
+      platform: a.platform,
+      handle: a.handle,
+      ...audienceByHour(await readFollowerActivity(a.accountId, sinceDay)),
+    })),
+  );
+  return {
+    sinceDays,
+    note: "Seguidores activos por hora según TikTok Studio (FollowerActivity), promediados por hora entre los días importados; horas en la hora local con que Studio hizo la descarga. days = 0 → esa cuenta no tiene descargas importadas en la ventana: ver docs/importar-studio.md (Studio solo guarda 7 días, hay que importar cada semana).",
+    accounts: results,
+  };
+}
+
+/**
+ * Lo que solo da TikTok Studio, día por día y por cuenta (vistas oficiales,
+ * visitas al perfil, público nuevo vs. que regresa, seguidores) junto a las
+ * vistas que estima Reels Analytics con deltas de snapshots — para ver qué tanto
+ * cuadra el estimado, y para usar el dato oficial donde existe.
+ */
+export async function getStudioDaily(
+  params: { platform?: Platform; account?: string; sinceDays?: number } = {},
+) {
+  const sinceDays = params.sinceDays ?? 28;
+  const scope = await scopeFor({ platform: params.platform ?? "tiktok", account: params.account });
+  const accounts = await resolveAccounts(scope);
+  const sinceDay = daysAgoKey(sinceDays);
+  // Snapshots desde una semana antes de la ventana: el margen absorbe el
+  // "tramo 0" inflado de las series recortadas (ver `readSnapshotSeries`).
+  const capturedSince = new Date(Date.parse(`${sinceDay}T00:00:00Z`) - 7 * 86_400_000);
+
+  const results = await Promise.all(
+    accounts.map(async (a) => {
+      const [studio, series] = await Promise.all([
+        readStudioDaily(a.accountId, sinceDay),
+        readSnapshotSeries({ account: { accountId: a.accountId } }, capturedSince),
+      ]);
+      const estimated = new Map(
+        buildTimeline({ publishedAt: [], series, followerDeltas: [] }, "day").map((b) => [
+          b.bucket,
+          b.viewsGained,
+        ]),
+      );
+      const days = studio.map((d) => {
+        const snapshotViews = estimated.get(d.day) ?? 0;
+        const viewers =
+          d.newViewers !== null && d.returningViewers !== null
+            ? d.newViewers + d.returningViewers
+            : null;
+        return {
+          ...d,
+          snapshotViews,
+          snapshotVsStudio:
+            d.views && d.views > 0 ? Number((snapshotViews / d.views).toFixed(3)) : null,
+          returningShare:
+            viewers && viewers > 0 ? Number((d.returningViewers! / viewers).toFixed(3)) : null,
+          followersPer1kViews:
+            d.followersGained !== null && d.views && d.views > 0
+              ? Number(((d.followersGained / d.views) * 1000).toFixed(2))
+              : null,
+        };
+      });
+      const sum = (pick: (x: (typeof days)[number]) => number | null) =>
+        days.reduce((acc, x) => acc + (pick(x) ?? 0), 0);
+      const studioViews = sum((x) => (x.views !== null ? x.views : null));
+      return {
+        platform: a.platform,
+        handle: a.handle,
+        studioDays: days.length,
+        totals: days.length
+          ? {
+              studioViews,
+              snapshotViews: sum((x) => (x.views !== null ? x.snapshotViews : null)),
+              profileViews: sum((x) => x.profileViews),
+              followersGained: sum((x) => x.followersGained),
+            }
+          : null,
+        days,
+      };
+    }),
+  );
+  return {
+    sinceDays,
+    note: "views/profileViews/newViewers/returningViewers/followersGained son los de TikTok Studio (importados de sus descargas: verdad oficial). snapshotViews = lo que estima Reels Analytics con deltas de snapshots para ese día (hora del creador); snapshotVsStudio < 1 = el estimado se queda corto. Sin filas (studioDays = 0) → no hay descargas importadas en la ventana (docs/importar-studio.md).",
+    accounts: results,
   };
 }
