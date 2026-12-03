@@ -101,6 +101,9 @@ export async function persistOverview(
         comments: metrics.comments,
         shares: metrics.shares,
         saved: metrics.saved,
+        reach: metrics.reach ?? null,
+        avg_watch_ms: metrics.avgWatchMs ?? null,
+        total_watch_ms: metrics.totalWatchMs ?? null,
       },
     ];
   });
@@ -190,6 +193,9 @@ export interface VideoSnapshotRow {
   comments: number;
   shares: number;
   saved: number | null;
+  reach?: number | null;
+  avg_watch_ms?: number | null;
+  total_watch_ms?: number | null;
 }
 
 /** Inserta snapshots sueltos (rotación): filas inmutables, nunca upsert. */
