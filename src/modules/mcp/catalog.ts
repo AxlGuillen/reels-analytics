@@ -18,7 +18,7 @@ export const MCP_TOOLS = [
     name: "search_videos",
     title: "Buscar videos",
     description:
-      "Busca videos por texto del caption (útil para encontrar el video de un guion) en todas las cuentas o en una (account). Devuelve metadatos, cuenta y métricas actuales.",
+      "Busca videos por texto del caption (útil para encontrar el video de un guion) en todas las cuentas o en una (account), con filtros opcionales por formato, voz o experimento de la ficha del vault. Devuelve metadatos, cuenta, métricas actuales y la ficha emparejada.",
   },
   {
     name: "get_video_stats",
@@ -30,7 +30,7 @@ export const MCP_TOOLS = [
     name: "get_top_videos",
     title: "Top de videos",
     description:
-      "Ranking de videos por vistas o engagement, filtrable por tipo de contenido (todas las claves de content-type.ts), plataforma, cuenta y ventana de publicación.",
+      "Ranking de videos por vistas o engagement, filtrable por tipo de contenido (todas las claves de content-type.ts), plataforma, cuenta, ventana de publicación y por formato / voz / experimento de la ficha del vault.",
   },
   {
     name: "get_activity_timeline",
@@ -72,7 +72,7 @@ export const MCP_TOOLS = [
     name: "compare_groups",
     title: "Comparar grupos de videos",
     description:
-      "Compara grupos de videos con MEDIANAS y vistas normalizadas por edad: vistas a 24 h y a 7 días (interpoladas entre snapshots, diciendo cuántos videos aportaron), guardados por 1.000 vistas y engagement. Agrupa por hora de publicación (hora del creador), día de la semana, tipo de contenido o cuenta. Es la tool para medir experimentos de horario o formato: los totales de por vida premian al video más viejo.",
+      "Compara grupos de videos con MEDIANAS y vistas normalizadas por edad: vistas a 24 h y a 7 días (interpoladas entre snapshots, diciendo cuántos videos aportaron), guardados por 1.000 vistas y engagement. Agrupa por hora de publicación (hora del creador), día de la semana, tipo de contenido, cuenta, o por lo que dice la ficha del vault: formato, voz (tts-dui vs axl) o experimento. Es LA tool para medir un experimento: los totales de por vida premian al video más viejo.",
   },
 ] as const satisfies readonly McpToolInfo[];
 

@@ -44,6 +44,28 @@ const accountSchema = z
 const contentTypeSchema = z.enum(
   Object.keys(CONTENT_TYPES) as [ContentTypeKey, ...ContentTypeKey[]],
 );
+// Filtros que salen de la ficha del vault (ra_video_meta). Texto libre a
+// propósito: los valores los decide el creador en su vault, no el código, y un
+// enum aquí se quedaría atrás el día que invente un formato nuevo.
+const metaFilterSchema = {
+  formato: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Formato de la ficha del vault (opinion, soloq-challenge, cumplelolero, relato-de-partida, highlights...). Excluye los videos sin ficha",
+    ),
+  voz: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Voz de la ficha: tts-dui (la voz de Dui) o axl (la del creador)"),
+  experimento: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Nombre del experimento en la ficha, p. ej. 2026-11-voz-axl-vs-tts"),
+};
 
 function json(data: unknown) {
   return {
@@ -62,6 +84,7 @@ const mcpHandler = createMcpHandler(
           platform: platformSchema.optional(),
           account: accountSchema.optional(),
           limit: z.number().int().min(1).max(50).optional(),
+          ...metaFilterSchema,
         },
       },
       async (args) => json(await searchVideos(args)),
@@ -91,6 +114,7 @@ const mcpHandler = createMcpHandler(
           publishedWithinDays: z.number().int().min(1).optional(),
           orderBy: z.enum(["views", "engagement"]).optional(),
           limit: z.number().int().min(1).max(50).optional(),
+          ...metaFilterSchema,
         },
       },
       async (args) => json(await getTopVideos(args)),
@@ -185,7 +209,7 @@ const mcpHandler = createMcpHandler(
           groupBy: z
             .enum(GROUP_BY)
             .describe(
-              "Dimensión de comparación: publishHour (hora de publicación en hora del creador), weekday, contentType o account",
+              "Dimensión: publishHour (hora de publicación en hora del creador), weekday, contentType, account, o las de la ficha del vault — formato, voz, experimento",
             ),
           platform: platformSchema.optional(),
           account: accountSchema.optional(),
@@ -211,6 +235,7 @@ const mcpHandler = createMcpHandler(
             .describe(
               "Permite estimar la edad pedida desde el cero de la publicación cuando la primera captura llegó después. Suma videos al conteo pero subestima sus vistas",
             ),
+          ...metaFilterSchema,
         },
       },
       async (args) => json(await compareGroups(args)),

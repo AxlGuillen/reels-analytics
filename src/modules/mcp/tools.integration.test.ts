@@ -239,4 +239,68 @@ describe.skipIf(!hasCreds)("MCP tools contra datos reales", () => {
     },
     TIMEOUT,
   );
+
+  test(
+    "compare_groups por voz usa la ficha del vault y no pierde videos",
+    async () => {
+      const res = await tools.compareGroups({ groupBy: "voz", sinceDays: 120 });
+      expect(res.groups.length).toBeGreaterThan(0);
+      // Los videos sin ficha caen en su propio grupo, no desaparecen.
+      expect(res.groups.reduce((sum, g) => sum + g.videos, 0)).toBe(
+        res.videosConsidered,
+      );
+      // La voz del vault es una de estas dos (o el grupo de los sin ficha).
+      for (const g of res.groups) {
+        expect(["tts-dui", "axl", "(sin ficha)"]).toContain(g.group);
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "los filtros del vault acotan de verdad y traen la ficha",
+    async () => {
+      const all = await tools.getTopVideos({ limit: 50, publishedWithinDays: 120 });
+      const soloVoz = await tools.getTopVideos({
+        limit: 50,
+        publishedWithinDays: 120,
+        voz: "tts-dui",
+      });
+      expect(soloVoz.total).toBeGreaterThan(0);
+      expect(soloVoz.total).toBeLessThan(all.total);
+      // Filtrar por un campo de la ficha implica tener ficha.
+      for (const v of soloVoz.videos) {
+        expect(v.meta?.voz).toBe("tts-dui");
+      }
+
+      // Un valor que no existe devuelve vacío, no todo el catálogo.
+      const inventado = await tools.getTopVideos({
+        limit: 10,
+        voz: "no-existe-esta-voz",
+      });
+      expect(inventado.total).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "get_video_stats trae la ficha del video cuando está emparejada",
+    async () => {
+      const top = await tools.getTopVideos({
+        limit: 1,
+        platform: "tiktok",
+        account: "@axelsine13",
+        voz: "tts-dui",
+      });
+      const first = top.videos[0];
+      expect(first).toBeDefined();
+      const stats = await tools.getVideoStats({
+        platform: "tiktok",
+        externalId: first!.externalId,
+      });
+      expect("meta" in stats && stats.meta?.voz).toBe("tts-dui");
+      expect("meta" in stats && stats.meta?.fichaPath).toContain("videos/");
+    },
+    TIMEOUT,
+  );
 });
