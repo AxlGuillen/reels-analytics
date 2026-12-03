@@ -88,8 +88,14 @@ function InsightsSection({ videos }: { videos: VideoWithMetrics[] }) {
     <div data-tour="panel-insights" className="space-y-4">
       <h3 className="text-sm font-semibold">Analítica del periodo</h3>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat tone="dark" label="Mejor día" value={bestDay ? capitalize(bestDay.label) : "—"} />
-        <Stat label="Mejor hora" value={bestHour ? bestHour.label : "—"} />
+        {/* Histórico: rendimiento de lo publicado en esa franja (mediana de lo publicado en esa franja),
+            no cuándo está conectada la audiencia. */}
+        <Stat
+          tone="dark"
+          label="Mejor día (histórico)"
+          value={bestDay ? capitalize(bestDay.label) : "—"}
+        />
+        <Stat label="Mejor hora (histórico)" value={bestHour ? bestHour.label : "—"} />
         <Stat label="Vistas promedio" value={formatCount(Math.round(summary.avgViews))} />
         <Stat label="Engagement prom." value={formatPercent(summary.avgEngagement)} />
       </div>

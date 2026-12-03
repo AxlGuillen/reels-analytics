@@ -6,6 +6,7 @@ import {
   weekday,
   weekdayIndex,
 } from "@/core/lib/datetime";
+import { median } from "./timeseries";
 import {
   classifyContentType,
   contentTypeLabel,
@@ -39,7 +40,19 @@ export interface Bucket {
   label: string;
   /** promedio de vistas de los videos publicados en este bucket. */
   avgViews: number;
+  /** mediana de vistas del bucket: es la que manda para elegir el "mejor". */
+  medianViews: number;
   count: number;
+}
+
+/** Resume un grupo de vistas como bucket (promedio + mediana + n). */
+function bucketOf(label: string, views: number[]): Bucket {
+  return {
+    label,
+    avgViews: views.length > 0 ? views.reduce((a, b) => a + b, 0) / views.length : 0,
+    medianViews: median(views) ?? 0,
+    count: views.length,
+  };
 }
 
 function averageBuckets(
@@ -48,18 +61,18 @@ function averageBuckets(
   indexFor: (row: VideoWithMetrics) => number,
   rows: VideoWithMetrics[],
 ): Bucket[] {
-  const sums = Array.from({ length: size }, () => ({ views: 0, count: 0 }));
+  const groups = Array.from({ length: size }, (): number[] => []);
   for (const row of rows) {
-    const bucket = sums[indexFor(row)];
-    bucket.views += row.metrics.views;
-    bucket.count += 1;
+    groups[indexFor(row)].push(row.metrics.views);
   }
-  return sums.map((b, i) => ({
-    label: labelFor(i),
-    avgViews: b.count > 0 ? b.views / b.count : 0,
-    count: b.count,
-  }));
+  return groups.map((views, i) => bucketOf(labelFor(i), views));
 }
+
+/**
+ * Mínimo de videos para que un bucket pueda ganar el "mejor día / mejor hora".
+ * Un solo video publicado a una hora rara no decide la estrategia del canal.
+ */
+export const BEST_BUCKET_MIN = 3;
 
 /** Promedio de vistas por día de la semana (0 = domingo). */
 export function viewsByWeekday(
@@ -87,14 +100,33 @@ export function viewsByHour(
   );
 }
 
-/** Bucket con mayor promedio de vistas (ignorando los vacíos). */
-export function bestBucket(buckets: Bucket[]): Bucket | undefined {
-  return buckets
-    .filter((b) => b.count > 0)
-    .reduce<Bucket | undefined>(
-      (best, b) => (!best || b.avgViews > best.avgViews ? b : best),
-      undefined,
-    );
+/**
+ * Bucket con mayor MEDIANA de vistas, entre los que tienen al menos
+ * `minCount` videos.
+ *
+ * Mediana y no promedio: con promedio, un solo viral se llevaba el bucket
+ * entero y "mejor hora" decía domingo 1:00 por un video suelto. El mínimo de
+ * videos cierra el otro agujero: una hora con un único video no compite.
+ *
+ * **Lo que esto mide y lo que no**: es rendimiento histórico de lo PUBLICADO en
+ * ese día/hora (vistas de por vida), no cuándo está conectada la audiencia.
+ * Para eso hace falta el FollowerActivity de TikTok Studio, que la API oficial
+ * no expone. Las etiquetas de la UI dicen "histórico" por esto mismo. Si no hay
+ * ningún bucket con `minCount`, baja el mínimo antes de devolver nada: mejor un
+ * dato flojo y etiquetado que un guion vacío.
+ */
+export function bestBucket(
+  buckets: Bucket[],
+  minCount = BEST_BUCKET_MIN,
+): Bucket | undefined {
+  const pick = (floor: number) =>
+    buckets
+      .filter((b) => b.count >= floor)
+      .reduce<Bucket | undefined>(
+        (best, b) => (!best || b.medianViews > best.medianViews ? b : best),
+        undefined,
+      );
+  return pick(minCount) ?? pick(1);
 }
 
 export interface HashtagStat {
@@ -186,21 +218,14 @@ export function viewsByDuration(rows: VideoWithMetrics[]): Bucket[] {
     { label: "40–60 s", min: 40, max: 60 },
     { label: "60 s +", min: 60, max: Infinity },
   ];
-  const sums = buckets.map(() => ({ views: 0, count: 0 }));
+  const groups = buckets.map((): number[] => []);
   for (const row of rows) {
     const d = row.video.durationSeconds;
     if (d == null) continue;
     const i = buckets.findIndex((b) => d >= b.min && d < b.max);
-    if (i >= 0) {
-      sums[i].views += row.metrics.views;
-      sums[i].count += 1;
-    }
+    if (i >= 0) groups[i].push(row.metrics.views);
   }
-  return buckets.map((b, i) => ({
-    label: b.label,
-    avgViews: sums[i].count > 0 ? sums[i].views / sums[i].count : 0,
-    count: sums[i].count,
-  }));
+  return buckets.map((b, i) => bucketOf(b.label, groups[i]));
 }
 
 /** Texto "real" del caption: lo que va antes del primer hashtag. */
@@ -226,15 +251,14 @@ export function captionStats(rows: VideoWithMetrics[]): Bucket[] {
     { label: "Con pregunta", match: (t) => t.includes("?") || t.includes("¿") },
     { label: "Con emoji", match: (t) => EMOJI_RE.test(t) },
   ];
-  return groups.map((g) => {
-    const matched = rows.filter((r) => g.match(captionText(r.video.caption)));
-    const views = matched.reduce((sum, r) => sum + r.metrics.views, 0);
-    return {
-      label: g.label,
-      avgViews: matched.length > 0 ? views / matched.length : 0,
-      count: matched.length,
-    };
-  });
+  return groups.map((g) =>
+    bucketOf(
+      g.label,
+      rows
+        .filter((r) => g.match(captionText(r.video.caption)))
+        .map((r) => r.metrics.views),
+    ),
+  );
 }
 
 // `gainedByMonth` / `MonthGained` viven en `./timeline`: eran un segundo bucle

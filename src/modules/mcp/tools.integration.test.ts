@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, mock, test } from "bun:test";
 
 /**
- * Pruebas de integración de las 9 tools del MCP contra la BD REAL.
+ * Pruebas de integración de las tools del MCP contra la BD REAL.
  *
  * Por qué contra datos reales: el fallo que motivó este archivo no era de
  * lógica sino de FORMA de la consulta — un filtro `.in()` con el catálogo
@@ -196,6 +196,55 @@ describe.skipIf(!hasCreds)("MCP tools contra datos reales", () => {
       const block = await tools.getScriptStatsBlock({ query: needle });
       expect(block).not.toContain("No encontré");
       expect(block.length).toBeGreaterThan(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "compare_groups agrupa por hora y no se inventa medianas",
+    async () => {
+      const res = await tools.compareGroups({
+        groupBy: "publishHour",
+        platform: "tiktok",
+        sinceDays: 60,
+      });
+      expect(res.groups.length).toBeGreaterThan(0);
+      // TikTok tiene varias cuentas: sin `account`, cada franja va por cuenta
+      // (mezclarlas mediría qué cuenta publicó a esa hora, no la hora).
+      expect(res.perAccount).toBe(true);
+      for (const g of res.groups) expect(g.account).toMatch(/^@/);
+      for (const g of res.groups) {
+        // El reparto tiene que cuadrar: cada video del grupo o aportó dato a
+        // las 24 h o está contado como faltante.
+        expect(g.viewsAt24h.counted + g.viewsAt24h.missing).toBe(g.videos);
+        // Una mediana solo existe si junta el mínimo de videos con dato.
+        if (g.viewsAt24h.median !== null) {
+          expect(g.viewsAt24h.counted).toBeGreaterThanOrEqual(res.minGroup);
+        }
+      }
+      // Ordenado por vistas a 24 h desc, con los grupos sin mediana al final.
+      // Dentro de cada cuenta (las cuentas no se comparan entre sí).
+      for (const account of new Set(res.groups.map((g) => g.account))) {
+        const medians = res.groups
+          .filter((g) => g.account === account)
+          .map((g) => g.viewsAt24h.median);
+        const withValue = medians.filter((m): m is number => m !== null);
+        expect(withValue).toEqual([...withValue].sort((a, b) => b - a));
+        expect(
+          medians.indexOf(null) === -1 || medians.indexOf(null) >= withValue.length,
+        ).toBe(true);
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "compare_groups por cuenta cubre todas las cuentas con videos recientes",
+    async () => {
+      const res = await tools.compareGroups({ groupBy: "account", sinceDays: 90 });
+      expect(res.groups.length).toBeGreaterThan(0);
+      const total = res.groups.reduce((sum, g) => sum + g.videos, 0);
+      expect(total).toBe(res.videosConsidered);
     },
     TIMEOUT,
   );

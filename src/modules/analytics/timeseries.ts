@@ -134,7 +134,8 @@ export function benchmarkAgainstCohort(
   cohort: AgePoint[][],
   minCohort = MIN_COHORT,
 ): BenchmarkResult | null {
-  const maxAge = points.length > 0 ? Math.floor(points[points.length - 1].ageDays) : 0;
+  const maxAge =
+    points.length > 0 ? Math.floor(points[points.length - 1].ageDays) : 0;
   for (let age = maxAge; age >= 1; age--) {
     const videoViews = viewsAtAge(points, age);
     if (videoViews === null) continue;
@@ -223,4 +224,118 @@ export function weeklyCohort(
   return sameWeek.length >= minCohort
     ? { cohort: sameWeek.map((m) => m.points), scope: "week" }
     : { cohort: others.map((m) => m.points), scope: "all" };
+}
+
+// --------------------------------------------- Vistas a N HORAS
+
+/**
+ * Edades de referencia en horas: el primer día y la primera semana. En horas y
+ * no en días porque el cron captura una vez al día: un video de las 12:00 tiene
+ * su primera foto ~20 h después y uno de las 19:00 ~13 h después, así que
+ * "vistas al día 1" no es la misma edad para los dos y comparar horarios de
+ * publicación con eso mide el cron, no el contenido.
+ */
+export const EARLY_HOURS = 24;
+export const WEEK_HOURS = 168;
+
+/** De dónde salió el corchete inferior de la interpolación. */
+export type ViewsAtHoursBasis =
+  /** un snapshot cayó exactamente en la edad pedida. */
+  | "exact"
+  /** interpolado entre dos snapshots reales. */
+  | "interpolated"
+  /** el corchete inferior es el cero de la publicación, no un snapshot. */
+  | "origin";
+
+export interface ViewsAtHours {
+  views: number;
+  /** edad (horas) de los dos puntos usados, redondeada a 1 decimal. */
+  lowerHours: number;
+  upperHours: number;
+  /** cuántas horas de verdad separan esos dos puntos (lo que se interpoló). */
+  spanHours: number;
+  basis: ViewsAtHoursBasis;
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/**
+ * Vistas acumuladas a `targetHours` de publicado, interpolando entre los
+ * snapshots que rodean esa edad, y **diciendo cuánto se interpoló**: con una
+ * sola captura diaria el hueco entre fotos es de ~24 h, así que el número solo
+ * es comparable si se lee junto a `spanHours` y `basis`.
+ *
+ * Con `useOrigin` el corchete inferior puede ser el cero de la publicación
+ * (`basis: "origin"`), lo que permite estimar edades anteriores a la primera
+ * foto — p. ej. las 24 h de un video cuya primera captura llegó a las 32 h. Es
+ * un estimado a la baja (la curva real es cóncava: casi todo se gana al
+ * principio), por eso va etiquetado y no se usa por defecto.
+ *
+ * Hermano de `viewsAtAge`, que NO cambia: los benchmarks por cohorte y los
+ * breakouts siguen midiéndose en días para no mover sus umbrales históricos.
+ */
+export function viewsAtAgeHours(
+  points: AgePoint[],
+  targetHours: number,
+  options: { useOrigin?: boolean } = {},
+): ViewsAtHours | null {
+  let lower: { hours: number; views: number } | undefined;
+  let upper: { hours: number; views: number } | undefined;
+  for (const p of points) {
+    const hours = p.ageDays * 24;
+    if (hours <= targetHours) lower = { hours, views: p.views };
+    if (hours >= targetHours && upper === undefined)
+      upper = { hours, views: p.views };
+  }
+
+  let fromOrigin = false;
+  if (!lower && upper && options.useOrigin) {
+    lower = { hours: 0, views: 0 };
+    fromOrigin = true;
+  }
+  if (!lower || !upper) return null;
+
+  if (upper.hours === lower.hours) {
+    return {
+      views: lower.views,
+      lowerHours: round1(lower.hours),
+      upperHours: round1(upper.hours),
+      spanHours: 0,
+      basis: "exact",
+    };
+  }
+  const t = (targetHours - lower.hours) / (upper.hours - lower.hours);
+  return {
+    views: Math.round(lower.views + t * (upper.views - lower.views)),
+    lowerHours: round1(lower.hours),
+    upperHours: round1(upper.hours),
+    spanHours: round1(upper.hours - lower.hours),
+    basis: fromOrigin ? "origin" : "interpolated",
+  };
+}
+
+/**
+ * Mediana de vistas a una edad en horas dentro de un grupo. Mediana y no
+ * promedio: un solo viral domina el promedio de un grupo chico (es justo lo que
+ * hacía que "mejor hora" dijera domingo 1:00). Devuelve también cuántos videos
+ * aportaron dato y cuántos no tenían corchete, para no fingir precisión.
+ */
+export function medianViewsAtHours(
+  group: AgePoint[][],
+  targetHours: number,
+  options: { useOrigin?: boolean; minGroup?: number } = {},
+): { median: number | null; counted: number; missing: number } {
+  const values: number[] = [];
+  let missing = 0;
+  for (const points of group) {
+    const at = viewsAtAgeHours(points, targetHours, options);
+    if (at === null) missing += 1;
+    else values.push(at.views);
+  }
+  const minGroup = options.minGroup ?? MIN_COHORT;
+  return {
+    median: values.length >= minGroup ? median(values) : null,
+    counted: values.length,
+    missing,
+  };
 }
