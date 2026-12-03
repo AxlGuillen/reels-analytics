@@ -259,6 +259,13 @@ export const TIMELINE: Chapter[] = [
         description:
           "Cruzar el panel contra las descargas de TikTok Studio delató que la suma de vistas por día era el 46 % de lo real: los tres cálculos de deltas arrancaban en la segunda captura, así que todo lo que un video juntaba antes de su primera foto no entraba en ningún día. Ahora ese tramo cuenta en el día de publicación, los meses cuadran al 91-105 % con Studio y un solo cálculo de deltas sirve a todo el panel.",
         sha: "049ffce",
+      },
+      {
+        date: "2026-12-03",
+        title: "Comparar horarios sin que mienta el reloj",
+        description:
+          "Con una sola captura diaria, las \"vistas a 24 h\" de un video de las 12:00 y de uno de las 19:00 se estiman desde puntos muy distintos de su curva. Ahora el estimado va en horas y dice cuánto se interpoló, una GitHub Action añade una segunda captura a las 20:00 sin gastar un cron de Vercel, y una tool nueva compara grupos de videos por medianas. \"Mejor hora\" dejó de coronar un viral suelto.",
+        sha: "PLACEHOLDER",
         tag: "Estás aquí",
       },
     ],

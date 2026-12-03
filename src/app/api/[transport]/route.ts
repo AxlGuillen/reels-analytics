@@ -7,6 +7,7 @@ import { lookupAccessToken } from "@/modules/oauth/store";
 import { TOOL_META } from "@/modules/mcp/catalog";
 import { safeEqual } from "@/modules/oauth/tokens";
 import {
+  compareGroups,
   comparePlatforms,
   getActivityTimeline,
   getBreakouts,
@@ -15,6 +16,7 @@ import {
   getScriptStatsBlock,
   getTopVideos,
   getVideoStats,
+  GROUP_BY,
   searchVideos,
 } from "@/modules/mcp/tools";
 
@@ -173,6 +175,45 @@ const mcpHandler = createMcpHandler(
         },
       },
       async (args) => json(await getGrowthSummary(args)),
+    );
+
+    server.registerTool(
+      "compare_groups",
+      {
+        ...TOOL_META.compare_groups,
+        inputSchema: {
+          groupBy: z
+            .enum(GROUP_BY)
+            .describe(
+              "Dimensión de comparación: publishHour (hora de publicación en hora del creador), weekday, contentType o account",
+            ),
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          sinceDays: z
+            .number()
+            .int()
+            .min(1)
+            .max(120)
+            .optional()
+            .describe("Ventana de publicación; default 60"),
+          minGroup: z
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .optional()
+            .describe(
+              "Mínimo de videos con dato para dar mediana; default 4. Bájalo para experimentos chicos, sabiendo que la mediana será frágil",
+            ),
+          useOrigin: z
+            .boolean()
+            .optional()
+            .describe(
+              "Permite estimar la edad pedida desde el cero de la publicación cuando la primera captura llegó después. Suma videos al conteo pero subestima sus vistas",
+            ),
+        },
+      },
+      async (args) => json(await compareGroups(args)),
     );
   },
   {},

@@ -515,6 +515,43 @@ Navegar semanas/meses o el filtro de mes de `/growth` solo recorta lo cacheado. 
 - En `next dev`, un request con `Cache-Control: no-cache` (p. ej. `fetch(..., {cache:
   "no-store"})` o recarga forzada) se salta el caché: no confundirlo con un caché roto.
 
+**Vistas a N HORAS y la segunda captura del día (dic 2026):** `viewsAtAgeHours`
+(`modules/analytics/timeseries.ts`, puro y testeado) estima las vistas a una edad en **horas**
+interpolando entre snapshots reales y **reporta cuánto interpoló**: `spanHours` (horas de verdad
+entre los dos puntos usados) y `basis` (`exact | interpolated | origin`). Motivo: con una
+captura diaria a las 08:00, la primera foto de un video de las 12:00 llega a las ~20 h y la de
+uno de las 19:00 a las ~13 h — "vistas al día 1" no es la misma edad para los dos, así que
+comparar horarios de publicación con eso mide el cron, no el contenido. `basis: "origin"` avisa
+cuando el corchete inferior es el cero de la publicación (estima edades anteriores a la 1.ª
+foto; subestima, porque la curva real es cóncava). `viewsAtAge` (en días) NO cambia: los
+benchmarks por cohorte y los breakouts conservan sus umbrales.
+- **Segunda captura: GitHub Action, no cron de Vercel** (`.github/workflows/capture-evening.yml`,
+  02:00 UTC = 20:00 CDMX, solo TikTok). El límite de 2 crons del plan Hobby es de crons
+  DECLARADOS en `vercel.json`, no de peticiones entrantes, así que una llamada externa añade la
+  captura sin consumir slot — y corre en la nube, no en la máquina del creador. `/api/cron/ingest`
+  acepta `?platform=tiktok|instagram` (repetible o separado por comas; sin el parámetro, ambas).
+  Solo TikTok porque son ~10 llamadas/cuenta y ~10 s: no toca el presupuesto de ~155 llamadas/hora
+  de IG. Con fotos a 08:00 y 20:00 el hueco de interpolación baja de 24 h a 12 h. Setup (variable
+  `APP_URL` + secreto `CRON_SECRET` del repo) en `docs/segunda-captura.md`.
+- **MCP `compare_groups`**: compara grupos de videos por `publishHour` (hora del creador),
+  `weekday`, `contentType` o `account` con **medianas** y vistas normalizadas por edad (24 h y
+  7 d), guardados por 1.000 vistas y engagement. Medianas porque los grupos son chicos (un
+  experimento de horarios son 4 videos por franja) y un viral arrastra cualquier promedio;
+  normalizadas por edad porque las vistas de por vida premian al video más viejo, así que
+  comparar franjas con totales mide qué franja se probó primero. Cada grupo reporta
+  `counted`/`missing` y da `median: null` por debajo de `minGroup` (default `MIN_COHORT` = 4) en
+  vez de rellenar. `get_video_stats` trae lo mismo por video (`viewsAt24h`, `viewsAt7d`).
+
+**"Mejor día / mejor hora" = rendimiento histórico, NO audiencia conectada:** `bestBucket`
+(`insights.ts`) elige por **MEDIANA** de vistas y exige `BEST_BUCKET_MIN` (3) videos; con
+promedio, un solo viral se llevaba la franja y de ahí salía el célebre "domingo 1:00". `Bucket`
+lleva ahora `medianViews` además de `avgViews`. La zona horaria ya era correcta
+(`CREATOR_TIMEZONE`): el defecto era la métrica, no la zona. Las etiquetas de la UI dicen
+**"(histórico)"** en `/growth`, `/tiktok` e `/instagram`, y en el MCP `bestSlot` pasó a llamarse
+`bestPublishSlotByHistory` con su `n` y una nota. Lo que la pregunta de verdad pide —cuándo está
+conectada la audiencia— solo lo da el **FollowerActivity de TikTok Studio** (ninguna API oficial
+lo expone), así que llega con el import de Studio.
+
 **Deltas de vistas — el tramo publicación → 1.ª captura cuenta (dic 2026, leer antes de
 tocar cualquier suma de "ganadas"):** `buildTimeline` (`modules/analytics/timeline.ts`) es el
 **único** primitivo de deltas del proyecto. Hasta dic 2026 había TRES bucles independientes
