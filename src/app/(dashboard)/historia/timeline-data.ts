@@ -265,7 +265,7 @@ export const TIMELINE: Chapter[] = [
         title: "Comparar horarios sin que mienta el reloj",
         description:
           "Con una sola captura diaria, las \"vistas a 24 h\" de un video de las 12:00 y de uno de las 19:00 se estiman desde puntos muy distintos de su curva. Ahora el estimado va en horas y dice cuánto se interpoló, una GitHub Action añade una segunda captura a las 20:00 sin gastar un cron de Vercel, y una tool nueva compara grupos de videos por medianas. \"Mejor hora\" dejó de coronar un viral suelto.",
-        sha: "PLACEHOLDER",
+        sha: "132a2bd",
         tag: "Estás aquí",
       },
     ],
