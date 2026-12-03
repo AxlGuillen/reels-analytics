@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/core/config/env";
 import { ANALYTICS_TAG } from "@/core/lib/cache-tags";
 import { captureInstagram, captureTikTok } from "@/modules/ingestion/capture";
+import { captureInstagramComments } from "@/modules/ingestion/comments";
 import { summarizeCaptures } from "@/modules/ingestion/summary";
 import { purgeExpiredOAuth } from "@/modules/oauth/store";
 
@@ -31,6 +32,11 @@ type CronPlatform = (typeof PLATFORMS)[number];
  * tocar el presupuesto de ~155 llamadas/hora de Instagram. Con fotos a 08:00 y
  * 20:00, las "vistas a 24 h" se interpolan con huecos de 12 h en vez de 24
  * (ver `viewsAtAgeHours` en `modules/analytics/timeseries.ts`).
+ *
+ * `?comments=instagram` añade la captura de comentarios de los Reels recientes
+ * (`ingestion/comments.ts`, ~30 llamadas). La pide solo la Action de las 20:00:
+ * el rate limit de IG es por hora rodante, así que lejos del cron de las 08:00
+ * no le quita nada a su presupuesto.
  */
 export async function GET(request: NextRequest) {
   const secret = env("CRON_SECRET");
@@ -63,13 +69,23 @@ export async function GET(request: NextRequest) {
       ? PLATFORMS.filter((p) => requested.includes(p))
       : [...PLATFORMS];
 
+  const commentsParam = request.nextUrl.searchParams.get("comments");
+  if (commentsParam !== null && commentsParam !== "instagram") {
+    return NextResponse.json(
+      { error: "comments solo acepta 'instagram' (TikTok no da comentarios por API)" },
+      { status: 400 },
+    );
+  }
+  const withComments = commentsParam === "instagram";
+
   // La limpieza de OAuth es mantenimiento: va en el mismo lote y su fallo no
   // debe afectar a la ingesta (por eso `allSettled`).
   const captures = platforms.map((platform) =>
     platform === "tiktok" ? captureTikTok() : captureInstagram(),
   );
-  const [purge, ...results] = await Promise.allSettled([
+  const [purge, comments, ...results] = await Promise.allSettled([
     purgeExpiredOAuth(),
+    withComments ? captureInstagramComments() : Promise.resolve(null),
     ...captures,
   ]);
 
@@ -88,5 +104,16 @@ export async function GET(request: NextRequest) {
     accounts: summary.accounts,
     failures: summary.failures,
     oauthPurge: purge.status === "fulfilled" ? purge.value : { ok: false },
+    ...(withComments
+      ? {
+          comments:
+            comments.status === "fulfilled"
+              ? comments.value
+              : {
+                  ok: false,
+                  error: comments.reason instanceof Error ? comments.reason.message : "error",
+                },
+        }
+      : {}),
   });
 }

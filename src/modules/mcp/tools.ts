@@ -54,6 +54,8 @@ import {
   WEEK_HOURS,
   type AgePoint,
 } from "@/modules/analytics/timeseries";
+import { readComments } from "@/modules/comments/read";
+import { countMentions, mentions, normalizeText } from "@/modules/comments/text";
 import { metaKey, readVideoMeta, type VideoMeta } from "@/modules/vault/read";
 
 /**
@@ -1015,6 +1017,77 @@ export async function getFollowerAttribution(
           ? Math.round((a.gained / a.row.metrics.views) * 1000 * 100) / 100
           : null,
       sharedWindow: a.sharedWindow,
+    })),
+  };
+}
+
+
+// ------------------------------------------------------ comentarios
+
+const COMMENTS_DEFAULT_DAYS = 30;
+
+/**
+ * Busca en los comentarios guardados (solo Instagram: TikTok no los da por API
+ * oficial). `query` filtra por texto; `terms` cuenta menciones por término —
+ * pensado para pasarle la lista de campeones y ver cuáles pide la audiencia.
+ * Ignora mayúsculas, acentos y apóstrofes ("Kai'Sa" = "kaisa").
+ */
+export async function searchComments(params: {
+  query?: string;
+  terms?: string[];
+  account?: string;
+  externalId?: string;
+  sinceDays?: number;
+  limit?: number;
+}) {
+  const sinceDays = params.sinceDays ?? COMMENTS_DEFAULT_DAYS;
+  const since = new Date(Date.now() - sinceDays * 86_400_000);
+  const [all, handles, scoped] = await Promise.all([
+    readComments(since),
+    accountHandles(),
+    params.account
+      ? scopeFor({ platform: "instagram", account: params.account })
+      : Promise.resolve(null),
+  ]);
+
+  const accountId =
+    scoped && typeof scoped.account === "object" ? scoped.account.accountId : null;
+  const inScope = all.filter(
+    (c) =>
+      (!accountId || c.video.accountId === accountId) &&
+      (!params.externalId || c.video.externalId === params.externalId),
+  );
+  const query = params.query;
+  const matches = query
+    ? inScope.filter((c) => mentions(normalizeText(c.text), query))
+    : inScope;
+
+  return {
+    sinceDays,
+    platform: "instagram",
+    totals: {
+      comments: inScope.length,
+      videos: new Set(inScope.map((c) => c.videoId)).size,
+      matching: matches.length,
+    },
+    mentions: params.terms?.length ? countMentions(inScope, params.terms) : undefined,
+    note:
+      inScope.length === 0
+        ? "Sin comentarios guardados en la ventana. Se capturan cada noche (20:00) de los Reels de los últimos 14 días, y solo si el token de Instagram tiene el permiso instagram_business_manage_comments: sin él Meta responde vacío (ver docs/permisos-instagram.md)."
+        : "Solo comentarios top-level (los 50 más recientes de cada Reel por captura). mentions cuenta comentarios que nombran el término como palabra completa; likes = likes de esos comentarios.",
+    comments: matches.slice(0, params.limit ?? 50).map((c) => ({
+      text: c.text,
+      username: c.username,
+      likeCount: c.likeCount,
+      replyCount: c.replyCount,
+      commentedAt: c.commentedAt,
+      video: {
+        account: handles.get(c.video.accountId) ?? null,
+        externalId: c.video.externalId,
+        caption: c.video.caption,
+        url: c.video.url,
+        publishedAt: c.video.publishedAt,
+      },
     })),
   };
 }

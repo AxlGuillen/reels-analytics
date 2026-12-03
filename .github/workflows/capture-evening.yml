@@ -19,7 +19,13 @@
 #
 # Los schedules de GitHub pueden retrasarse 5-15 min; da igual para dos capturas
 # separadas 12 h.
-name: Captura vespertina (TikTok)
+#
+# `comments=instagram`: de paso guarda los comentarios de los Reels de los
+# últimos 14 días (~30 llamadas a IG). Va aquí y no a las 08:00 porque el rate
+# limit de Instagram es por hora rodante: a las 20:00 no compite con las ~155
+# llamadas de la ingesta. Sin el permiso instagram_business_manage_comments
+# la respuesta trae "permissionLikelyMissing": true (ver docs/permisos-instagram.md).
+name: Captura vespertina (TikTok + comentarios de IG)
 
 on:
   schedule:
@@ -58,7 +64,7 @@ jobs:
             --output response.json \
             --write-out '%{http_code}' \
             --header "Authorization: Bearer $CRON_SECRET" \
-            "$APP_URL/api/cron/ingest?platform=tiktok") || {
+            "$APP_URL/api/cron/ingest?platform=tiktok&comments=instagram") || {
               echo "La captura falló (HTTP ${status:-sin respuesta}):" >&2
               cat response.json >&2 || true
               exit 1

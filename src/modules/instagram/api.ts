@@ -1,4 +1,11 @@
-import type { IgInsights, IgInsightsResponse, IgMedia, IgPage, IgUser } from "./types";
+import type {
+  IgComment,
+  IgInsights,
+  IgInsightsResponse,
+  IgMedia,
+  IgPage,
+  IgUser,
+} from "./types";
 
 /**
  * Cliente HTTP de bajo nivel para la Instagram Graph API (Instagram Login).
@@ -140,6 +147,27 @@ export function fetchMediaPage(
     fields: MEDIA_FIELDS.join(","),
     limit: String(MAX_MEDIA_PER_PAGE),
     ...(after ? { after } : {}),
+  });
+}
+
+const COMMENT_FIELDS = ["id", "text", "timestamp", "like_count", "username", "replies{id}"];
+
+/** Tope de la API por página de comentarios. */
+export const MAX_COMMENTS_PER_PAGE = 50;
+
+/**
+ * Una página de comentarios top-level de un Reel (los más recientes). Exige el
+ * permiso `instagram_business_manage_comments` en el token; SIN él, Meta no da
+ * error: responde `data: []` (con `paging`), así que el vacío no prueba nada —
+ * quien llama lo contrasta con el `comments_count` del Reel.
+ */
+export function fetchMediaComments(
+  accessToken: string,
+  mediaId: string,
+): Promise<IgPage<IgComment>> {
+  return request<IgPage<IgComment>>(`${mediaId}/comments`, accessToken, {
+    fields: COMMENT_FIELDS.join(","),
+    limit: String(MAX_COMMENTS_PER_PAGE),
   });
 }
 

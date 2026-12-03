@@ -257,6 +257,57 @@ export type Database = {
         }
         Relationships: []
       }
+      ra_video_comments: {
+        Row: {
+          commented_at: string
+          external_id: string
+          first_seen_at: string
+          like_count: number | null
+          reply_count: number | null
+          text: string
+          updated_at: string
+          username: string | null
+          video_id: string
+        }
+        Insert: {
+          commented_at: string
+          external_id: string
+          first_seen_at?: string
+          like_count?: number | null
+          reply_count?: number | null
+          text?: string
+          updated_at?: string
+          username?: string | null
+          video_id: string
+        }
+        Update: {
+          commented_at?: string
+          external_id?: string
+          first_seen_at?: string
+          like_count?: number | null
+          reply_count?: number | null
+          text?: string
+          updated_at?: string
+          username?: string | null
+          video_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_video_comments_video_id_fkey"
+            columns: ["video_id"]
+            isOneToOne: false
+            referencedRelation: "ra_video_latest_snapshot"
+            referencedColumns: ["video_id"]
+          },
+          {
+            foreignKeyName: "ra_video_comments_video_id_fkey"
+            columns: ["video_id"]
+            isOneToOne: false
+            referencedRelation: "ra_videos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ra_video_meta: {
         Row: {
           confidence: number

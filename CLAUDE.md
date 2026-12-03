@@ -65,7 +65,7 @@ expone la analítica persistida como tools de solo lectura (`modules/mcp/tools.t
 search_videos, get_video_stats con corte por edad, get_top_videos, get_growth_summary,
 get_activity_timeline día/semana/mes, get_hashtag_stats, compare_platforms,
 get_breakouts, get_script_stats_block → YAML para el frontmatter de guiones,
-compare_groups, get_follower_report, get_follower_attribution)
+compare_groups, get_follower_report, get_follower_attribution, search_comments)
 para consumirla desde Claude — p. ej. cruzar los guiones del vault de Obsidian con el
 rendimiento real. **Alcance**: sin `account` las tools leen TODAS las cuentas (como el panel);
 con `account` (@handle, con o sin @) solo esa — `scopeFor` en `tools.ts` falla con la lista de
@@ -601,6 +601,19 @@ no está soportado** — y si UNA métrica de la lista no aplica, Meta rechaza l
 lista base ante un #100. `get_video_stats` devuelve `retention` (alcance, vistas por cuenta
 alcanzada y segundos medios de reproducción): la única señal de retención de una API oficial.
 
+**Comentarios de Instagram (dic 2026):** tabla `ra_video_comments` (upsert por id del
+comentario, NO snapshots) que llena `ingestion/comments.ts`: una llamada por Reel publicado en
+los últimos 14 días (50 comentarios top-level, los más recientes). Corre SOLO con
+`/api/cron/ingest?comments=instagram`, que pide la Action de las 20:00 — lejos de las ~155
+llamadas de las 08:00, porque el rate limit de IG es por hora rodante. **Trampa del permiso**:
+sin `instagram_business_manage_comments` Meta responde `data: []`, no un error; la captura lo
+detecta contrastando contra el `comments_count` de cada Reel (`permissionLikelyMissing`, puro
+en `modules/comments/text.ts`). Otra trampa: tras regenerar el token, cambiar la env var
+`INSTAGRAM_ACCESS_TOKEN` no hace nada (solo siembra la conexión la primera vez); el token nuevo
+se instala con `scripts/set-instagram-token.ts`. Pasos en `docs/permisos-instagram.md`. MCP
+`search_comments`: filtro por texto y conteo de menciones por término (`terms`, p. ej. la lista
+de campeones), ignorando mayúsculas, acentos y apóstrofes. TikTok fuera: sin API de comentarios.
+
 **"Mejor día / mejor hora" = rendimiento histórico, NO audiencia conectada:** `bestBucket`
 (`insights.ts`) elige por **MEDIANA** de vistas y exige `BEST_BUCKET_MIN` (3) videos; con
 promedio, un solo viral se llevaba la franja y de ahí salía el célebre "domingo 1:00". `Bucket`
@@ -894,7 +907,7 @@ src/
 > Ya aplicado en el proyecto `Axl-Projects`. Los tipos en `src/core/domain/models.ts` son la
 > fuente de verdad; el esquema los refleja. Todas las tablas llevan prefijo `ra_` (Postgres:
 > snake_case, sin guiones ni mayúsculas). Enums: `ra_platform` = `'tiktok' | 'instagram'`
-> y `ra_oauth_token_kind` (access/refresh). Las 5 primeras tablas son la analítica; las
+> y `ra_oauth_token_kind` (access/refresh). Las 7 primeras tablas son la analítica; las
 > `ra_oauth_*` son el authorization server del MCP (ver "Auth del MCP").
 
 Snapshots inmutables con timestamp; el histórico se construye acumulando filas.
@@ -905,7 +918,9 @@ Snapshots inmutables con timestamp; el histórico se construye acumulando filas.
 | `ra_connections` | tokens OAuth (sensible, solo service role) | `account_id`, `access_token`, `refresh_token`, `expires_at` |
 | `ra_account_snapshots` | métricas de cuenta en el tiempo | `account_id`, `captured_at`, `followers`, `total_views`, `total_likes` |
 | `ra_videos` | un video por plataforma | `account_id`, `platform`, `external_id`, `caption`, `hashtags text[]`, `published_at`, `url`, `duration_s` |
-| `ra_video_snapshots` | métricas de video en el tiempo | `video_id`, `captured_at`, `views`, `likes`, `comments`, `shares`, `saved` |
+| `ra_video_snapshots` | métricas de video en el tiempo | `video_id`, `captured_at`, `views`, `likes`, `comments`, `shares`, `saved`, `reach`/`avg_watch_ms`/`total_watch_ms` (solo IG) |
+| `ra_video_meta` | ficha editorial del vault (la escribe solo `scripts/import-vault.ts`) | `video_id`, `formato`, `voz`, `experimento`, `matched_by`, `confidence` |
+| `ra_video_comments` | comentarios top-level de Reels (upsert, no snapshots) | `external_id`, `video_id`, `text`, `username`, `like_count`, `commented_at` |
 | `ra_oauth_clients` | clientes registrados por DCR en el MCP | `client_id`, `client_name`, `redirect_uris` |
 | `ra_oauth_codes` | authorization codes de un solo uso | `code_hash`, `code_challenge`, `expires_at` |
 | `ra_oauth_tokens` | access/refresh **hasheados** del MCP | `token_hash`, `kind`, `client_id`, `resource`, `expires_at`, `revoked_at` |
