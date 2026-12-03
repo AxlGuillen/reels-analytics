@@ -209,6 +209,10 @@ describe.skipIf(!hasCreds)("MCP tools contra datos reales", () => {
         sinceDays: 60,
       });
       expect(res.groups.length).toBeGreaterThan(0);
+      // TikTok tiene varias cuentas: sin `account`, cada franja va por cuenta
+      // (mezclarlas mediría qué cuenta publicó a esa hora, no la hora).
+      expect(res.perAccount).toBe(true);
+      for (const g of res.groups) expect(g.account).toMatch(/^@/);
       for (const g of res.groups) {
         // El reparto tiene que cuadrar: cada video del grupo o aportó dato a
         // las 24 h o está contado como faltante.
@@ -219,12 +223,17 @@ describe.skipIf(!hasCreds)("MCP tools contra datos reales", () => {
         }
       }
       // Ordenado por vistas a 24 h desc, con los grupos sin mediana al final.
-      const medians = res.groups.map((g) => g.viewsAt24h.median);
-      const withValue = medians.filter((m): m is number => m !== null);
-      expect(withValue).toEqual([...withValue].sort((a, b) => b - a));
-      expect(medians.indexOf(null) === -1 || medians.indexOf(null) >= withValue.length).toBe(
-        true,
-      );
+      // Dentro de cada cuenta (las cuentas no se comparan entre sí).
+      for (const account of new Set(res.groups.map((g) => g.account))) {
+        const medians = res.groups
+          .filter((g) => g.account === account)
+          .map((g) => g.viewsAt24h.median);
+        const withValue = medians.filter((m): m is number => m !== null);
+        expect(withValue).toEqual([...withValue].sort((a, b) => b - a));
+        expect(
+          medians.indexOf(null) === -1 || medians.indexOf(null) >= withValue.length,
+        ).toBe(true);
+      }
     },
     TIMEOUT,
   );

@@ -533,6 +533,13 @@ benchmarks por cohorte y los breakouts conservan sus umbrales.
   Solo TikTok porque son ~10 llamadas/cuenta y ~10 s: no toca el presupuesto de ~155 llamadas/hora
   de IG. Con fotos a 08:00 y 20:00 el hueco de interpolación baja de 24 h a 12 h. Setup (variable
   `APP_URL` + secreto `CRON_SECRET` del repo) en `docs/segunda-captura.md`.
+- **Seguidores con dos capturas al día**: `dailyFollowerDeltas` toma de cada día la lectura más
+  cercana a las 08:00 (`FOLLOWER_ANCHOR_HOUR`), no la última. Con la captura de las 20:00, "la
+  última del día" corría la ventana de seguidores 12 h respecto de la de vistas (lunes 20:00 →
+  martes 20:00 se atribuía al lunes).
+- **Nada de franjas mezclando cuentas**: sin `account`, `compare_groups` agrupa por (cuenta,
+  valor) y `get_growth_summary` da `bestPublishSlotByHistory` por cuenta — la mediana de una hora
+  dependía de QUÉ cuenta publicó en ella (QA de dic 2026).
 - **MCP `compare_groups`**: compara grupos de videos por `publishHour` (hora del creador),
   `weekday`, `contentType` o `account` con **medianas** y vistas normalizadas por edad (24 h y
   7 d), guardados por 1.000 vistas y engagement. Medianas porque los grupos son chicos (un
