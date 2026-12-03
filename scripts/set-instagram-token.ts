@@ -65,12 +65,13 @@ if (user.user_id !== account.external_id) {
 
 // 2. ¿Lee comentarios? Sin el permiso Meta responde vacío, no error: se
 // contrasta contra el Reel reciente con más comentarios.
-const { data: reels } = await supabase
+const { data: reels, error: reelsErr } = await supabase
   .from("ra_videos")
   .select("id, external_id")
   .eq("account_id", account.id)
   .order("published_at", { ascending: false })
   .limit(30);
+if (reelsErr) throw reelsErr;
 const counts = await fetchByIds(
   "ra_video_latest_snapshot",
   (reels ?? []).map((r) => r.id),
@@ -86,11 +87,17 @@ const busiest = [...counts].sort((a, b) => (b.comments ?? 0) - (a.comments ?? 0)
 const busiestReel = reels?.find((r) => r.id === busiest?.video_id);
 let commentsCheck = "sin Reel con comentarios para probar";
 if (busiestReel && (busiest?.comments ?? 0) > 0) {
-  const page = await fetchMediaComments(token, busiestReel.external_id);
-  commentsCheck =
-    page.data.length > 0
-      ? `OK (${page.data.length} comentarios leídos de un Reel con ${busiest!.comments})`
-      : `NO: el Reel dice tener ${busiest!.comments} comentarios y la API devolvió 0 — al token le falta instagram_business_manage_comments`;
+  // Es un diagnóstico: si truena (Meta a veces responde el permiso faltante
+  // con un error en vez de vacío), se reporta y el token se guarda igual.
+  try {
+    const page = await fetchMediaComments(token, busiestReel.external_id);
+    commentsCheck =
+      page.data.length > 0
+        ? `OK (${page.data.length} comentarios leídos de un Reel con ${busiest!.comments})`
+        : `NO: el Reel dice tener ${busiest!.comments} comentarios y la API devolvió 0 — al token le falta instagram_business_manage_comments`;
+  } catch (err) {
+    commentsCheck = `NO: la API rechazó la lectura de comentarios (${err instanceof Error ? err.message : "error"}) — revisa el permiso instagram_business_manage_comments`;
+  }
 }
 
 // 3. Refrescar para conocer la expiración (un token de <24 h no se puede: se

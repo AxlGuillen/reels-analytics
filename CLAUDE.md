@@ -620,7 +620,10 @@ sin `instagram_business_manage_comments` Meta responde `data: []`, no un error; 
 detecta contrastando contra el `comments_count` de cada Reel (`permissionLikelyMissing`, puro
 en `modules/comments/text.ts`). Otra trampa: tras regenerar el token, cambiar la env var
 `INSTAGRAM_ACCESS_TOKEN` no hace nada (solo siembra la conexión la primera vez); el token nuevo
-se instala con `scripts/set-instagram-token.ts`. Pasos en `docs/permisos-instagram.md`. MCP
+se instala con `scripts/set-instagram-token.ts`. Pasos en `docs/permisos-instagram.md`. Si fallan TODAS
+las llamadas (token muerto, o Meta respondiendo el permiso con error) la captura da `ok: false`;
+la ruta rechaza `comments=instagram` junto con la ingesta de IG (juntas pasan del rate limit), y la
+Action imprime solo estados y conteos (logs públicos). MCP
 `search_comments`: filtro por texto y conteo de menciones por término (`terms`, p. ej. la lista
 de campeones), ignorando mayúsculas, acentos y apóstrofes. TikTok fuera: sin API de comentarios.
 

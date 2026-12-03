@@ -65,10 +65,26 @@ jobs:
             --write-out '%{http_code}' \
             --header "Authorization: Bearer $CRON_SECRET" \
             "$APP_URL/api/cron/ingest?platform=tiktok&comments=instagram") || {
-              echo "La captura falló (HTTP ${status:-sin respuesta}):" >&2
-              cat response.json >&2 || true
+              # Sin el cuerpo: el repo es público y los logs de la Action también;
+              # un error puede traer detalles de la BD o de la API. El detalle
+              # está en los logs de Vercel.
+              echo "La captura falló (HTTP ${status:-sin respuesta}). Detalle en los logs de Vercel." >&2
               exit 1
             }
           echo "HTTP $status"
-          # El cuerpo solo trae conteos por cuenta, ningún token.
-          cat response.json
+          # Solo estados y conteos (logs públicos): nada de mensajes de error.
+          jq -r '
+            (.accounts // [])[] |
+              "\(.platform) \(.label): \(if .ok then "ok, \(.snapshots) snapshots" else "FALLÓ" end)"
+          ' response.json
+          jq -r '
+            if .comments == null then empty else
+              "comentarios IG: \(if .comments.ok then "ok" else "FALLÓ" end), \(.comments.comments // 0) guardados de \(.comments.reels // 0) Reels" +
+              (if .comments.permissionLikelyMissing then " — falta el permiso instagram_business_manage_comments (docs/permisos-instagram.md)" else "" end)
+            end
+          ' response.json
+          # La Action falla si alguna cuenta falló, para que se note.
+          if [ "$(jq '[(.accounts // [])[] | select(.ok | not)] | length' response.json)" != "0" ]; then
+            echo "Al menos una cuenta falló. Detalle en los logs de Vercel." >&2
+            exit 1
+          fi

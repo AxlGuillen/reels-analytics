@@ -5,7 +5,7 @@ import { fetchByIds } from "@/core/supabase/batched";
 import { supabaseError } from "@/core/supabase/errors";
 import { getValidInstagramAccessToken } from "@/modules/accounts/tokens";
 import { permissionLikelyMissing } from "@/modules/comments/text";
-import { fetchMediaComments } from "@/modules/instagram/api";
+import { fetchMediaComments, InstagramApiError } from "@/modules/instagram/api";
 
 /**
  * Captura de comentarios de los Reels recientes de Instagram (TikTok no da
@@ -81,10 +81,16 @@ export async function captureInstagramComments(): Promise<CommentsCapture> {
   const results = await mapConcurrent(reels, COMMENTS_CONCURRENCY, async (reel) => {
     try {
       const page = await fetchMediaComments(token, reel.external_id);
-      return { reel, ok: true as const, comments: page.data };
-    } catch {
+      return { reel, ok: true as const, comments: page.data, error: null };
+    } catch (err) {
       // Reel borrado o error puntual: no tumba al resto.
-      return { reel, ok: false as const, comments: [] };
+      const error =
+        err instanceof InstagramApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "error desconocido";
+      return { reel, ok: false as const, comments: [], error };
     }
   });
 
@@ -107,8 +113,13 @@ export async function captureInstagramComments(): Promise<CommentsCapture> {
   }
 
   const fetched = results.filter((r) => r.ok);
+  // Si fallaron TODOS (token muerto, o Meta respondiendo el permiso faltante
+  // con un error en vez de vacío), no es "ok con 0 comentarios": es una falla,
+  // y tiene que verse en la Action.
+  const allFailed = results.length > 0 && fetched.length === 0;
   return {
-    ok: true,
+    ok: !allFailed,
+    ...(allFailed ? { error: results[0]?.error ?? "todas las llamadas fallaron" } : {}),
     reels: reels.length,
     comments: rows.length,
     permissionLikelyMissing: permissionLikelyMissing(
