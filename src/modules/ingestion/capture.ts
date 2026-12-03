@@ -135,6 +135,9 @@ export async function captureInstagram(): Promise<AccountCapture[]> {
           comments: insights.comments ?? 0,
           shares: insights.shares ?? 0,
           saved: insights.saved ?? null,
+          reach: insights.reach ?? null,
+          avg_watch_ms: insights.ig_reels_avg_watch_time ?? null,
+          total_watch_ms: insights.ig_reels_video_view_total_time ?? null,
         };
       } catch {
         // Reel borrado o insights no disponible: se omite (insertar ceros

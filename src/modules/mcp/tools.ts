@@ -5,8 +5,17 @@ import {
   contentTypeLabel,
   type ContentTypeKey,
 } from "@/core/lib/content-type";
-import { dayKey, hourOfDay, monthKey, weekday } from "@/core/lib/datetime";
-import { followerDeltasByDay } from "@/modules/analytics/attribution";
+import { dayKey, hourOfDay, monthKey, weekday, weekKey } from "@/core/lib/datetime";
+import {
+  attributeFollowers,
+  dailyFollowerDeltas,
+  followerDeltasByDay,
+  type FollowerDelta,
+} from "@/modules/analytics/attribution";
+import {
+  DEFAULT_FOLLOWER_GOAL,
+  followerReport,
+} from "@/modules/analytics/follower-report";
 import {
   readBreakoutDetails,
   readVideoBenchmark,
@@ -229,6 +238,7 @@ export async function getVideoStats(params: {
       viewsAt7d: viewsAtAgeHours(agePoints, WEEK_HOURS),
       note: "viewsAtAge es null si el video es más joven que ageDays o si no se capturó su ventana temprana. viewsAt24h / viewsAt7d: views = estimado interpolado; spanHours = horas reales entre los dos snapshots usados (más chico, más confiable); basis = exact | interpolated | origin. null = esa edad no está acotada por snapshots.",
     },
+    retention: retentionOf(history),
     benchmark: benchmark
       ? {
           multiple: Number(benchmark.result.multiple.toFixed(2)),
@@ -248,7 +258,26 @@ export async function getVideoStats(params: {
       comments: p.comments,
       shares: p.shares,
       saved: p.saved,
+      reach: p.reach,
+      avgWatchMs: p.avgWatchMs,
     })),
+  };
+}
+
+/**
+ * Alcance y retención del último snapshot que los trae (solo Instagram, desde
+ * dic 2026). `viewsPerReach` > 1 = la misma persona lo vio más de una vez; el
+ * tiempo medio de reproducción es la única señal de retención que da una API
+ * oficial (TikTok Display API no la expone).
+ */
+function retentionOf(history: { views: number; reach: number | null; avgWatchMs: number | null }[]) {
+  const last = [...history].reverse().find((p) => p.reach !== null || p.avgWatchMs !== null);
+  if (!last) return null;
+  return {
+    reach: last.reach,
+    viewsPerReach:
+      last.reach && last.reach > 0 ? Number((last.views / last.reach).toFixed(2)) : null,
+    avgWatchSeconds: last.avgWatchMs === null ? null : Number((last.avgWatchMs / 1000).toFixed(1)),
   };
 }
 
@@ -887,5 +916,105 @@ export async function compareGroups(
     videosConsidered: rows.length,
     note: "Las dimensiones formato / voz / experimento salen de la ficha del vault (ra_video_meta), no de la plataforma; los videos sin ficha caen en \"(sin ficha)\". Medianas, no promedios (un viral arrastra cualquier promedio en grupos chicos). viewsAt24h / viewsAt7d se interpolan entre snapshots reales: el cron captura 1-2 veces al día, así que son estimados — counted/missing dicen cuántos videos aportaron. median: null = el grupo no junta minGroup videos con dato. savedPer1kViews solo existe donde la plataforma expone guardados (TikTok a veces no). Ordenado por viewsAt24h desc.",
     groups,
+  };
+}
+
+
+// ------------------------------------------------------ seguidores
+
+/**
+ * Reporte de seguidores POR CUENTA: ganados por semana, seguidores por cada
+ * 1.000 vistas ganadas y proyección a una meta al ritmo de las últimas 2 y 4
+ * semanas. Cada cuenta se calcula sola (nunca se suman seguidores de varias
+ * cuentas antes de sacar deltas) y la meta se aplica a cada una.
+ */
+const FOLLOWER_REPORT_WEEKS = 8;
+
+export async function getFollowerReport(
+  params: { platform?: Platform; account?: string; goal?: number; weeks?: number } = {},
+) {
+  const scope = await scopeFor(params);
+  const { accountSeries } = await readGrowth(scope);
+  const goal = params.goal ?? DEFAULT_FOLLOWER_GOAL;
+  const weeks = params.weeks ?? FOLLOWER_REPORT_WEEKS;
+
+  // Solo se leen los snapshots de las semanas reportadas (+1 de margen para el
+  // delta de borde): leer la historia completa de todas las cuentas pasaba de
+  // los 60 s del MCP. La semana de margen sale inflada y se descarta con
+  // `sinceWeek` (ver `readSnapshotSeries`).
+  const sinceWeek = weekKey(new Date(Date.now() - (weeks - 1) * 7 * 86_400_000), CREATOR_TIMEZONE);
+  const capturedSince = new Date(Date.parse(`${sinceWeek}T00:00:00Z`) - 7 * 86_400_000);
+
+  const accounts = await Promise.all(
+    accountSeries.map(async (s) => {
+      const series = await readSnapshotSeries({ account: { accountId: s.accountId } }, capturedSince);
+      const report = followerReport({
+        points: s.points.map((p) => ({
+          capturedAt: new Date(p.capturedAt),
+          followers: p.followers,
+        })),
+        series,
+        goal,
+        weeks,
+        sinceWeek,
+      });
+      return { platform: s.platform, handle: s.handle, isPrimary: s.isPrimary, ...report };
+    }),
+  );
+
+  return {
+    goal,
+    timeZone: CREATOR_TIMEZONE,
+    accounts,
+    note:
+      "Semanas lunes-domingo en hora del creador. followersGained null = sin lecturas esa semana (≠ 0); la primera y la semana en curso suelen ser parciales. followersPer1kViews = seguidores ganados / vistas ganadas × 1.000 (vistas de TODO el catálogo de la cuenta esa semana, no solo de lo publicado). La proyección extrapola el ritmo lineal de la ventana: es null si el ritmo es ≤ 0 o si aún no hay historia tan larga.",
+  };
+}
+
+const ATTRIBUTION_DEFAULT_DAYS = 30;
+
+/**
+ * Seguidores ganados por la cuenta en la ventana de cada video (día de
+ * publicación + el siguiente). Correlación, no causalidad: el delta de la
+ * cuenta lo mueve todo el catálogo. Por eso cada video dice si comparte
+ * ventana con otro de su misma cuenta.
+ */
+export async function getFollowerAttribution(
+  params: { platform?: Platform; account?: string; sinceDays?: number; limit?: number } = {},
+) {
+  const sinceDays = params.sinceDays ?? ATTRIBUTION_DEFAULT_DAYS;
+  const scope = await scopeFor(params);
+  const [{ videos, accountSeries }, handles] = await Promise.all([
+    readGrowth(scope),
+    accountHandles(),
+  ]);
+
+  const deltasByAccount = new Map<string, FollowerDelta[]>(
+    accountSeries.map((s) => [
+      s.accountId,
+      dailyFollowerDeltas(
+        s.points.map((p) => ({ capturedAt: new Date(p.capturedAt), followers: p.followers })),
+      ),
+    ]),
+  );
+  const cutoff = Date.now() - sinceDays * 86_400_000;
+  const recent = videos.filter((r) => r.video.publishedAt.getTime() >= cutoff);
+  const attributed = attributeFollowers(recent, deltasByAccount);
+
+  return {
+    sinceDays,
+    videosInWindow: recent.length,
+    withObservedWindow: attributed.length,
+    note:
+      "gained = seguidores que ganó la CUENTA en el día de publicación y el siguiente (hora del creador). Correlación, no causalidad: el delta lo mueve todo el catálogo. sharedWindow = otro video de la misma cuenta cae en la misma ventana, así que el crédito es compartido. Los videos sin lecturas de seguidores en su ventana se omiten.",
+    videos: attributed.slice(0, params.limit ?? 20).map((a) => ({
+      ...videoSummary(a.row, handles),
+      followersGained: a.gained,
+      followersPer1kViews:
+        a.row.metrics.views > 0
+          ? Math.round((a.gained / a.row.metrics.views) * 1000 * 100) / 100
+          : null,
+      sharedWindow: a.sharedWindow,
+    })),
   };
 }

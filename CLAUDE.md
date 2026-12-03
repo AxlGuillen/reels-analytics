@@ -64,7 +64,8 @@ los experimentos de contenido abiertos.
 expone la analítica persistida como tools de solo lectura (`modules/mcp/tools.ts`:
 search_videos, get_video_stats con corte por edad, get_top_videos, get_growth_summary,
 get_activity_timeline día/semana/mes, get_hashtag_stats, compare_platforms,
-get_breakouts, get_script_stats_block → YAML para el frontmatter de guiones)
+get_breakouts, get_script_stats_block → YAML para el frontmatter de guiones,
+compare_groups, get_follower_report, get_follower_attribution)
 para consumirla desde Claude — p. ej. cruzar los guiones del vault de Obsidian con el
 rendimiento real. **Alcance**: sin `account` las tools leen TODAS las cuentas (como el panel);
 con `account` (@handle, con o sin @) solo esa — `scopeFor` en `tools.ts` falla con la lista de
@@ -578,6 +579,28 @@ benchmarks por cohorte y los breakouts conservan sus umbrales.
   `counted`/`missing` y da `median: null` por debajo de `minGroup` (default `MIN_COHORT` = 4) en
   vez de rellenar. `get_video_stats` trae lo mismo por video (`viewsAt24h`, `viewsAt7d`).
 
+**Seguidores por cuenta y proyección (dic 2026):** `follower-report.ts` (`modules/analytics`,
+puro y testeado) arma por CUENTA los seguidores ganados por semana, **seguidores por cada 1.000
+vistas ganadas** (vistas de todo el catálogo de la cuenta esa semana) y una proyección a una meta
+(default `DEFAULT_FOLLOWER_GOAL` = 10.000) al ritmo de las últimas **2 y 4 semanas** — ritmo
+lineal entre la lectura más reciente y la última a ≥ N semanas, `null` si el ritmo es ≤ 0 o no hay
+historia tan larga (nada de "llegas en 400 años" ni de extrapolar 3 días). Lo exponen dos tools
+del MCP: `get_follower_report` y `get_follower_attribution` (la `attributeFollowers` que ya usaba la
+UI, con su aviso de correlación ≠ causalidad y `sharedWindow`). **Presupuesto**: leer la historia
+completa de snapshots de las 5 cuentas pasaba de 60 s, así que `readSnapshotSeries` acepta
+`capturedSince` y el reporte lee solo sus semanas + 1 de margen, que descarta con `sinceWeek`
+(el primer punto de una serie recortada no es la 1.ª foto: su "tramo 0" sale inflado y cae en la
+semana de publicación o en el margen). Verificado contra la lectura completa: mismas cifras.
+
+**Insights extra de Instagram (dic 2026):** el mismo `GET /{media}/insights` trae ahora `reach`,
+`ig_reels_avg_watch_time` e `ig_reels_video_view_total_time` (columnas nullables `reach`,
+`avg_watch_ms`, `total_watch_ms` en `ra_video_snapshots`; cero llamadas extra). Probado contra la
+cuenta real: **`follows` y `profile_visits` NO existen para REELS** (solo FEED/STORY) y **`reposts`
+no está soportado** — y si UNA métrica de la lista no aplica, Meta rechaza la llamada entera con
+#100, lo que dejaría a todos los Reels sin vistas. Por eso `fetchMediaInsights` reintenta con la
+lista base ante un #100. `get_video_stats` devuelve `retention` (alcance, vistas por cuenta
+alcanzada y segundos medios de reproducción): la única señal de retención de una API oficial.
+
 **"Mejor día / mejor hora" = rendimiento histórico, NO audiencia conectada:** `bestBucket`
 (`insights.ts`) elige por **MEDIANA** de vistas y exige `BEST_BUCKET_MIN` (3) videos; con
 promedio, un solo viral se llevaba la franja y de ahí salía el célebre "domingo 1:00". `Bucket`
@@ -651,9 +674,10 @@ por tipo (iterando `groupByContentType`, dinámico — tipos nuevos aparecen sol
 `/video/{platform}/{id}`; badge con acento por plataforma). Se acota con el selector de cuenta
 global. La tabla "Rendimiento por tipo" de /growth enlaza al drill-down (`contentHref`).
 
-> Límite aceptado (IG y TikTok): el cron refresca hasta 90 Reels (`MAX_REELS` en
-> `modules/instagram/read.ts`, más la rotación) y 400 videos de TikTok por cuenta (20 páginas
-> × 20). La **curva** de lo más viejo se congela, pero sigue sumando en los totales con su último
+> Límite aceptado (IG y TikTok): el cron refresca los Reels de los últimos 30 días (hasta
+> `RECENT_MAX_REELS` = 100 en `ingestion/capture.ts`, más la rotación de 50) — el panel en vivo
+> muestra hasta `DASHBOARD_MAX_REELS` = 90 (`instagram/read.ts`) — y 400 videos de TikTok por
+> cuenta (20 páginas × 20). La **curva** de lo más viejo se congela, pero sigue sumando en los totales con su último
 > snapshot (ver `ra_video_latest_snapshot` en "Vista de Crecimiento").
 
 **Agent-ready (isitagentready.com, implementado):** endpoints públicos de descubrimiento para
