@@ -77,23 +77,29 @@ describe("mergeGrowth", () => {
 });
 
 describe("mergeMonthGained", () => {
-  test("suma el mismo mes entre plataformas y ordena cronológico", () => {
+  test("suma el mismo mes entre cuentas y ordena cronológico", () => {
     const merged = mergeMonthGained([
       [
-        { month: "2026-09", label: "sep 2026", gained: 100 },
-        { month: "2026-08", label: "ago 2026", gained: 40 },
+        { month: "2026-09", label: "sep 2026", gained: 100, estimated: 30 },
+        { month: "2026-08", label: "ago 2026", gained: 40, estimated: 0 },
       ],
-      [{ month: "2026-09", label: "sep 2026", gained: 5 }],
+      [{ month: "2026-09", label: "sep 2026", gained: 5, estimated: 5 }],
     ]);
     expect(merged).toEqual([
-      { month: "2026-08", label: "ago 2026", gained: 40 },
-      { month: "2026-09", label: "sep 2026", gained: 105 },
+      { month: "2026-08", label: "ago 2026", gained: 40, estimated: 0 },
+      // La parte estimada se suma como la total: si no, la nota de la UI
+      // reportaría solo la de una cuenta.
+      { month: "2026-09", label: "sep 2026", gained: 105, estimated: 35 },
     ]);
   });
 
   test("no muta las entradas de origen", () => {
-    const tt = [{ month: "2026-09", label: "sep 2026", gained: 1 }];
-    mergeMonthGained([tt, [{ month: "2026-09", label: "sep 2026", gained: 2 }]]);
+    const tt = [{ month: "2026-09", label: "sep 2026", gained: 1, estimated: 1 }];
+    mergeMonthGained([
+      tt,
+      [{ month: "2026-09", label: "sep 2026", gained: 2, estimated: 0 }],
+    ]);
     expect(tt[0].gained).toBe(1);
+    expect(tt[0].estimated).toBe(1);
   });
 });

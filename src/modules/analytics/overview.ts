@@ -116,7 +116,7 @@ const dailyFor = analyticsCache("daily", async (accountId: string) => {
   return buildTimeline(
     {
       publishedAt: videos.map((r) => r.video.publishedAt),
-      snapshotSeries,
+      series: snapshotSeries,
       followerDeltas: followerDeltasByDay(accountSeries),
     },
     "day" satisfies Granularity,
