@@ -97,6 +97,14 @@ export const MIN_SCORE = 0.45;
  */
 export const MIN_MARGIN = 0.1;
 /**
+ * Un candidato SOLO en su ventana no tiene contra quién medir el margen: si el
+ * video correcto no se capturó (o la ficha no se publicó en esa plataforma),
+ * el único video vecino gana por descarte — "Mejor Jhin del mundo" contra el
+ * "Mejor Swain del mundo" del día anterior da 0.53. Por eso un candidato
+ * solitario solo se acepta si es del MISMO día o si se parece de verdad.
+ */
+export const LONE_MIN_SCORE = 0.6;
+/**
  * Castigo por cada día de distancia entre la fecha de la ficha y la del video.
  *
  * La serie diaria del SoloQ es el caso que lo pide: sus captions reescriben el
@@ -259,9 +267,14 @@ export function matchFichas(
 
     const handle = ficha.cuenta ? cuentaToHandle[ficha.cuenta] : undefined;
     const date = ficha.publishedOn;
+    // Una ficha DESCARTADA no tiene video: emparejarla por parecido solo puede
+    // dar uno equivocado. Los demás estados no sirven de filtro: el `estado`
+    // de las fichas no se actualiza al publicar (dic 2026: fichas en
+    // "programado" o "aprobado" emparejan con su video con similitud 1.0).
+    const published = ficha.estado !== "descartado";
     for (const platform of PLATFORMS) {
       if (exact.has(platform)) continue;
-      if (!handle || !date || !ficha.titulo) continue;
+      if (!published || !handle || !date || !ficha.titulo) continue;
 
       const pool = candidates.filter(
         (c) =>
@@ -289,6 +302,7 @@ export function matchFichas(
       const best = scored[0];
       const runnerUp = scored[1];
       if (best.score < minScore) continue;
+      if (!runnerUp && best.days > 0 && best.score < LONE_MIN_SCORE) continue;
       if (runnerUp && best.score - runnerUp.score < minMargin) {
         ambiguous.push({
           ficha,

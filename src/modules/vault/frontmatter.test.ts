@@ -109,3 +109,14 @@ describe("asString", () => {
     expect(asString(["a"])).toBeNull();
   });
 });
+
+
+describe("parseNote: claves con letras no ASCII", () => {
+  test("a key like `reacción:` closes the previous map instead of leaking into it", () => {
+    const note = parseNote(
+      ["---", "stats:", "  tiktok:", "    views: 1", "reacción:", "  id: 555", "---", ""].join("\n"),
+    );
+    expect(readPath(note!.frontmatter, "stats.tiktok.id")).toBeUndefined();
+    expect(readPath(note!.frontmatter, "reacción.id")).toBe(555);
+  });
+});

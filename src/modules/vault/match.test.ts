@@ -218,3 +218,50 @@ describe("matchFichas", () => {
     expect(report.matches[0].platform).toBe("instagram");
   });
 });
+
+
+describe("matchFichas: candidatos solitarios y borradores (QA dic 2026)", () => {
+  test("a lone candidate from another day is not accepted on a middling score", () => {
+    // El video correcto no está capturado; el único vecino es la guía de ayer.
+    const r = matchFichas(
+      [ficha({ path: "jhin.md", titulo: "Mejor Jhin del mundo", publishedOn: "2026-11-27" })],
+      [candidate({ externalId: "swain", caption: "Mejor Swain del mundo", publishedOn: "2026-11-26" })],
+    );
+    expect(r.matches).toHaveLength(0);
+    expect(r.unmatched.map((u) => u.ficha.path)).toEqual(["jhin.md"]);
+  });
+
+  test("a lone candidate on the same day still matches", () => {
+    const r = matchFichas(
+      [ficha({ path: "lyon.md", titulo: "0 posibilidades, 100% fe: Lyon vs Gen.G", publishedOn: "2026-11-04" })],
+      [
+        candidate({
+          externalId: "v1",
+          caption: "Lyon contra Gen.G: 0 posibilidades y toda la fe #lol",
+          publishedOn: "2026-11-04",
+        }),
+      ],
+    );
+    expect(r.matches.map((m) => m.externalId)).toEqual(["v1"]);
+  });
+
+  test("discarded fichas never match by similarity; stale states like 'programado' still do", () => {
+    const fichas = [
+      ficha({ path: "d.md", titulo: "Mejor Jhin del mundo", estado: "descartado" }),
+      ficha({ path: "p.md", titulo: "Mejor Swain del mundo", estado: "programado" }),
+    ];
+    const r = matchFichas(fichas, [
+      candidate({ externalId: "v1", caption: "Mejor Jhin del mundo" }),
+      candidate({ externalId: "v2", caption: "Mejor Swain del mundo" }),
+    ]);
+    expect(r.matches.map((m) => m.ficha.path)).toEqual(["p.md"]);
+  });
+
+  test("an exact id still matches a discarded ficha (the id is proof)", () => {
+    const r = matchFichas(
+      [ficha({ path: "b.md", estado: "descartado", tiktokId: "v1" })],
+      [candidate({ externalId: "v1" })],
+    );
+    expect(r.matches.map((m) => m.matchedBy)).toEqual(["stats_id"]);
+  });
+});
