@@ -605,7 +605,10 @@ semana de publicación o en el margen). Verificado contra la lectura completa: m
 cuenta real: **`follows` y `profile_visits` NO existen para REELS** (solo FEED/STORY) y **`reposts`
 no está soportado** — y si UNA métrica de la lista no aplica, Meta rechaza la llamada entera con
 #100, lo que dejaría a todos los Reels sin vistas. Por eso `fetchMediaInsights` reintenta con la
-lista base ante un #100. `get_video_stats` devuelve `retention` (alcance, vistas por cuenta
+lista base ante un #100 **que hable de métricas** (Meta también da #100 a un media borrado, y
+reintentar eso gastaba dos llamadas por Reel muerto) y recuerda el fallback el resto de la
+invocación. Además, un Reel cuyos insights fallan ya **no se guarda con 0 vistas** de relleno
+(`InstagramOverview.insightsFailed`): el panel lo pinta, la ingesta lo salta. `get_video_stats` devuelve `retention` (alcance, vistas por cuenta
 alcanzada y segundos medios de reproducción): la única señal de retención de una API oficial.
 
 **"Mejor día / mejor hora" = rendimiento histórico, NO audiencia conectada:** `bestBucket`
