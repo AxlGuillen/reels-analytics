@@ -4,7 +4,7 @@ import {
   buildTimeline,
   gainedByMonth,
   type SnapshotPoint,
-  type VideoSeries,
+  type TimelineSeries,
 } from "./timeline";
 
 const snap = (
@@ -15,7 +15,7 @@ const snap = (
   shares = 0,
 ): SnapshotPoint => ({ capturedAt: new Date(iso), views, likes, comments, shares });
 
-const video = (publishedAt: string, points: SnapshotPoint[]): VideoSeries => ({
+const video = (publishedAt: string, points: SnapshotPoint[]): TimelineSeries => ({
   publishedAt: new Date(publishedAt),
   points,
 });
@@ -36,7 +36,7 @@ describe("buildTimeline", () => {
   // Dos reglas de atribución en juego:
   //  - el tramo publicación → 1.ª captura va al día de la PUBLICACIÓN;
   //  - los demás deltas, al día donde INICIA la ventana (la captura anterior).
-  const series: VideoSeries[] = [
+  const series: TimelineSeries[] = [
     video("2026-07-06T15:00:00Z", [
       snap("2026-07-07T08:00:00Z", 300, 25, 2, 1), // tramo 0 → día 6
       snap("2026-07-08T08:00:00Z", 350, 30), // +50v +5l -2c -1s → día 7

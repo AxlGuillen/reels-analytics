@@ -42,8 +42,11 @@ export interface SnapshotPoint {
  * es parte del contrato: sin `publishedAt` no se puede atribuir el tramo 0, y
  * antes esto viajaba como dos listas sueltas (fechas por un lado, series por
  * otro) que era imposible emparejar.
+ *
+ * No confundir con `VideoSeries` de `history.ts`: esa es por EDAD (días desde
+ * la publicación, para benchmarks) y esta por CALENDARIO (para los periodos).
  */
-export interface VideoSeries {
+export interface TimelineSeries {
   publishedAt: Date;
   points: SnapshotPoint[];
 }
@@ -52,7 +55,7 @@ export interface TimelineInput {
   /** publicaciones del catálogo del alcance — solo para CONTAR `videosPublished`. */
   publishedAt: Date[];
   /** series por video (para los deltas), cada una con su fecha de publicación. */
-  series: VideoSeries[];
+  series: TimelineSeries[];
   /** deltas diarios de seguidores ya calculados (clave de día del creador). */
   followerDeltas: { day: string; delta: number }[];
 }
@@ -206,7 +209,7 @@ export interface MonthGained {
  * primitivo de deltas en todo el proyecto.
  */
 export function gainedByMonth(
-  series: VideoSeries[],
+  series: TimelineSeries[],
   timeZone = CREATOR_TIMEZONE,
 ): MonthGained[] {
   return buildTimeline(
