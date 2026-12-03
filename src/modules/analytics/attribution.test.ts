@@ -38,11 +38,11 @@ const snap = (iso: string, followers: number | null) => ({
 });
 
 describe("dailyFollowerDeltas", () => {
-  test("last capture per day wins; deltas between observed days", () => {
+  test("the morning reading represents each day; deltas between observed days", () => {
     const deltas = dailyFollowerDeltas(
       [
-        snap("2026-07-01T08:00:00Z", 900), // pisada por la de las 20:00
-        snap("2026-07-01T20:00:00Z", 1000),
+        snap("2026-07-01T08:00:00Z", 900),
+        snap("2026-07-01T20:00:00Z", 1000), // la de las 20:00 NO representa al día
         snap("2026-07-02T08:00:00Z", 1040),
         snap("2026-07-04T08:00:00Z", 1100), // hueco: 3 y 4 en un solo delta
       ],
@@ -50,9 +50,40 @@ describe("dailyFollowerDeltas", () => {
     );
     // Atribuidos al día donde INICIA la ventana (la observación anterior).
     expect(deltas).toEqual([
-      { day: "2026-07-01", delta: 40, spanDays: 1 },
+      { day: "2026-07-01", delta: 140, spanDays: 1 },
       { day: "2026-07-02", delta: 60, spanDays: 2 },
     ]);
+  });
+
+  test("with an evening capture, a Tuesday gain stays on Tuesday", () => {
+    // Lun 08 = 100, Lun 20 = 100, Mar 08 = 100, Mar 20 = 200, Mié 08 = 200:
+    // los +100 entraron el martes de día. Con "la última del día" caían en lunes.
+    const deltas = dailyFollowerDeltas(
+      [
+        snap("2026-11-02T14:00:00Z", 100), // 08:00 CDMX
+        snap("2026-11-03T02:00:00Z", 100), // 20:00 CDMX del lunes
+        snap("2026-11-03T14:00:00Z", 100),
+        snap("2026-11-04T02:00:00Z", 200),
+        snap("2026-11-04T14:00:00Z", 200),
+      ],
+      "America/Mexico_City",
+    );
+    expect(deltas).toEqual([
+      { day: "2026-11-02", delta: 0, spanDays: 1 },
+      { day: "2026-11-03", delta: 100, spanDays: 1 },
+    ]);
+  });
+
+  test("a manual capture closer to 08:00 than the cron wins its day", () => {
+    const deltas = dailyFollowerDeltas(
+      [
+        snap("2026-07-01T01:00:00Z", 500), // madrugada: lejos de las 08:00
+        snap("2026-07-01T08:30:00Z", 900),
+        snap("2026-07-02T08:00:00Z", 950),
+      ],
+      "UTC",
+    );
+    expect(deltas).toEqual([{ day: "2026-07-01", delta: 50, spanDays: 1 }]);
   });
 
   test("null followers are skipped; single day yields no deltas", () => {
