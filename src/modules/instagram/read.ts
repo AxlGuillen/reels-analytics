@@ -42,6 +42,13 @@ export interface ReadOptions {
 export interface InstagramOverview {
   account: AccountStats;
   videos: VideoWithMetrics[];
+  /**
+   * Reels cuyos insights fallaron: su `metrics.views` es 0 de relleno (el nodo
+   * media no trae vistas). Sirve para pintarlos en el panel, pero la ingesta
+   * NO debe guardarlos como snapshot: un 0 falso hunde la serie un día y la
+   * levanta al siguiente (deltas de −N y +N).
+   */
+  insightsFailed: string[];
 }
 
 export type InstagramReadResult =
@@ -89,6 +96,7 @@ export async function readInstagramOverviewByToken(
     collectReels(accessToken, since, maxReels),
   ]);
 
+  const insightsFailed: string[] = [];
   const videos = await mapConcurrent(reels, INSIGHTS_CONCURRENCY, async (media) => {
     try {
       const insights = await fetchMediaInsights(accessToken, media.id);
@@ -97,7 +105,10 @@ export async function readInstagramOverviewByToken(
         metrics: toVideoMetrics(media, insights, capturedAt),
       };
     } catch {
-      // Insights puede fallar en Reels muy nuevos: cae al nodo media.
+      // Insights puede fallar (Reel muy nuevo, rate limit, 5xx): el panel lo
+      // pinta con el nodo media, pero queda marcado para que la ingesta no
+      // guarde sus vistas de relleno.
+      insightsFailed.push(media.id);
       return {
         video: toVideo(media),
         metrics: toVideoMetrics(media, {}, capturedAt),
@@ -105,7 +116,7 @@ export async function readInstagramOverviewByToken(
     }
   });
 
-  return { account: toAccountStats(user, capturedAt), videos };
+  return { account: toAccountStats(user, capturedAt), videos, insightsFailed };
 }
 
 export async function readInstagramOverview(
