@@ -5,7 +5,7 @@ import {
   contentTypeLabel,
   type ContentTypeKey,
 } from "@/core/lib/content-type";
-import { dayKey, hourOfDay, monthKey, weekday } from "@/core/lib/datetime";
+import { dayKey, hourOfDay, monthKey, weekday, weekKey } from "@/core/lib/datetime";
 import { followerDeltasByDay } from "@/modules/analytics/attribution";
 import {
   readBreakoutDetails,
@@ -334,10 +334,14 @@ export async function getActivityTimeline(params: {
   // Las claves (YYYY-MM-DD / YYYY-MM) son lexicográficamente ordenables. El
   // cutoff se llavea en la MISMA zona que los buckets (evita desfase de bordes).
   const cutoffDate = new Date(Date.now() - sinceDays * 86_400_000);
+  // Con semanas, la clave del bucket es el LUNES: comparar contra la clave de
+  // un día a mitad de semana tiraba en silencio la semana que contiene el corte.
   const cutoffKey =
     granularity === "month"
       ? monthKey(cutoffDate, CREATOR_TIMEZONE)
-      : dayKey(cutoffDate, CREATOR_TIMEZONE);
+      : granularity === "week"
+        ? weekKey(cutoffDate, CREATOR_TIMEZONE)
+        : dayKey(cutoffDate, CREATOR_TIMEZONE);
   const firstCapture = accountSeries
     .flatMap((s) => s.points.map((p) => p.capturedAt))
     .sort()[0];
@@ -345,7 +349,7 @@ export async function getActivityTimeline(params: {
   return {
     granularity,
     dataObservedSince: firstCapture ?? null,
-    note: "Las métricas 'gained' salen de deltas entre snapshots diarios, más el tramo publicación → 1.ª captura de cada video (atribuido al día de publicación y reportado aparte en viewsGainedEstimated). followersGained null = sin observación ese periodo.",
+    note: "Las métricas 'gained' salen de deltas entre snapshots diarios, más el tramo publicación → 1.ª captura de cada video (atribuido al día de publicación y reportado aparte en viewsGainedEstimated). Por eso hay vistas ganadas ANTES de dataObservedSince (la primera captura de seguidores): son reales pero estimadas. followersGained null = sin observación ese periodo.",
     buckets: timeline.filter((b) => b.bucket >= cutoffKey),
   };
 }
@@ -650,12 +654,15 @@ export async function getGrowthSummary(
   ]);
 
   const summary = summarize(videos);
-  const bestDay = bestBucket(viewsByWeekday(videos));
-  const bestHour = bestBucket(viewsByHour(videos));
 
   return {
     accounts: accountSeries.map((s) => {
       const points = s.points.filter((p) => p.followers !== null);
+      // La franja se mide POR CUENTA: con todas juntas, la mediana de una hora
+      // dependía de qué cuenta publicó en ella (miles de vistas vs. decenas).
+      const own = videos.filter((r) => r.video.accountId === s.accountId);
+      const bestDay = bestBucket(viewsByWeekday(own));
+      const bestHour = bestBucket(viewsByHour(own));
       return {
         platform: s.platform,
         handle: s.handle,
@@ -663,6 +670,23 @@ export async function getGrowthSummary(
         followers: points.at(-1)?.followers ?? null,
         firstCapturedAt: points[0]?.capturedAt ?? null,
         lastCapturedAt: points.at(-1)?.capturedAt ?? null,
+        // Antes esto se llamaba `bestSlot` y se leía como "cuándo publicar
+        // porque tu audiencia está conectada". No es eso: es el rendimiento
+        // histórico de lo que YA se publicó en esa franja, y con promedio un
+        // solo viral se llevaba la franja (de ahí el célebre "domingo 1:00").
+        bestPublishSlotByHistory:
+          bestDay && bestHour
+            ? {
+                day: bestDay.label,
+                dayMedianViews: Math.round(bestDay.medianViews),
+                dayVideos: bestDay.count,
+                hour: bestHour.label,
+                hourMedianViews: Math.round(bestHour.medianViews),
+                hourVideos: bestHour.count,
+                timeZone: CREATOR_TIMEZONE,
+                basis: "median lifetime views of this account's videos published in that slot",
+              }
+            : null,
       };
     }),
     catalog: {
@@ -674,26 +698,8 @@ export async function getGrowthSummary(
     gainedByMonth: gainedByMonth(snapshotSeries),
     gainedByMonthNote:
       "estimated = parte de gained del tramo publicación → 1.ª captura (vistas reales, reparto no observado). Pesa en los meses anteriores al inicio de la ingesta.",
-    // Antes esto se llamaba `bestSlot`, que se leía como "cuándo publicar
-    // porque tu audiencia está conectada". No es eso: es el rendimiento
-    // histórico de lo que YA se publicó en esa franja, y con promedio un solo
-    // viral se llevaba la franja (de ahí el célebre "domingo 1:00"). Ahora es
-    // mediana, lleva el n, y el nombre dice qué mide.
-    bestPublishSlotByHistory:
-      bestDay && bestHour
-        ? {
-            day: bestDay.label,
-            dayMedianViews: Math.round(bestDay.medianViews),
-            dayVideos: bestDay.count,
-            hour: bestHour.label,
-            hourMedianViews: Math.round(bestHour.medianViews),
-            hourVideos: bestHour.count,
-            timeZone: CREATOR_TIMEZONE,
-            basis: "median lifetime views of videos published in that slot",
-          }
-        : null,
     bestPublishSlotNote:
-      "Rendimiento histórico de lo PUBLICADO en esa franja (mediana de vistas de por vida, en hora del creador), NO cuándo está conectada la audiencia: ninguna API oficial expone actividad de seguidores por hora. Para comparar horarios de forma limpia usa compare_groups con groupBy=publishHour, que normaliza por edad (vistas a 24 h).",
+      "accounts[].bestPublishSlotByHistory, por cuenta. Rendimiento histórico de lo PUBLICADO en esa franja (mediana de vistas de por vida, en hora del creador), NO cuándo está conectada la audiencia: ninguna API oficial expone actividad de seguidores por hora. Para comparar horarios de forma limpia usa compare_groups con groupBy=publishHour, que normaliza por edad (vistas a 24 h).",
   };
 }
 
@@ -815,15 +821,27 @@ export async function compareGroups(
     }
   };
 
-  const grouped = new Map<string, VideoWithMetrics[]>();
+  // Una franja o un tipo de contenido no se comparan MEZCLANDO cuentas: si la
+  // principal publica a las 12:00 y una secundaria de decenas de vistas a las
+  // 19:00, "12:00 gana" solo por la mezcla. Con varias cuentas en el alcance,
+  // cada grupo es (cuenta, valor) — mismo principio que los benchmarks.
+  const handleOf = (row: VideoWithMetrics): string =>
+    row.video.accountId
+      ? `@${handles.get(row.video.accountId) ?? row.video.accountId}`
+      : row.video.platform;
+  const accountsInRows = new Set(rows.map(handleOf));
+  const perAccount = params.groupBy !== "account" && accountsInRows.size > 1;
+
+  const grouped = new Map<string, { account: string | null; members: VideoWithMetrics[] }>();
   for (const row of rows) {
-    const key = labelFor(row);
-    const list = grouped.get(key) ?? [];
-    list.push(row);
-    grouped.set(key, list);
+    const account = perAccount ? handleOf(row) : null;
+    const key = account ? `${account} · ${labelFor(row)}` : labelFor(row);
+    const entry = grouped.get(key) ?? { account, members: [] };
+    entry.members.push(row);
+    grouped.set(key, entry);
   }
 
-  const groups = [...grouped.entries()].map(([group, members]) => {
+  const groups = [...grouped.entries()].map(([group, { account, members }]) => {
     const points = members.map(
       (r) => pointsOf.get(`${r.video.platform}:${r.video.externalId}`) ?? [],
     );
@@ -837,6 +855,7 @@ export async function compareGroups(
 
     return {
       group,
+      account,
       videos: members.length,
       /** videos del grupo que no tienen serie temprana (fuera de la ventana de series). */
       withoutSeries: points.filter((p) => p.length === 0).length,
@@ -870,6 +889,7 @@ export async function compareGroups(
 
   // Mejor primero por vistas a 24 h; los grupos sin mediana honesta, al final.
   groups.sort((a, b) => {
+    if (a.account !== b.account) return (a.account ?? "") < (b.account ?? "") ? -1 : 1;
     const av = a.viewsAt24h.median;
     const bv = b.viewsAt24h.median;
     if (av === null && bv === null) return a.group < b.group ? -1 : 1;
@@ -885,7 +905,8 @@ export async function compareGroups(
     useOrigin,
     timeZone: CREATOR_TIMEZONE,
     videosConsidered: rows.length,
-    note: "Las dimensiones formato / voz / experimento salen de la ficha del vault (ra_video_meta), no de la plataforma; los videos sin ficha caen en \"(sin ficha)\". Medianas, no promedios (un viral arrastra cualquier promedio en grupos chicos). viewsAt24h / viewsAt7d se interpolan entre snapshots reales: el cron captura 1-2 veces al día, así que son estimados — counted/missing dicen cuántos videos aportaron. median: null = el grupo no junta minGroup videos con dato. savedPer1kViews solo existe donde la plataforma expone guardados (TikTok a veces no). Ordenado por viewsAt24h desc.",
+    perAccount,
+    note: "Con varias cuentas en el alcance (sin account), cada grupo es cuenta · valor: comparar franjas o formatos mezclando una cuenta de miles de vistas con una de decenas mide la mezcla, no la franja. Las dimensiones formato / voz / experimento salen de la ficha del vault (ra_video_meta), no de la plataforma; los videos sin ficha caen en \"(sin ficha)\". Medianas, no promedios (un viral arrastra cualquier promedio en grupos chicos). viewsAt24h / viewsAt7d se interpolan entre snapshots reales: el cron captura 1-2 veces al día, así que son estimados — counted/missing dicen cuántos videos aportaron. median: null = el grupo no junta minGroup videos con dato. savedPer1kViews solo existe donde la plataforma expone guardados (TikTok a veces no). Ordenado por cuenta y luego por viewsAt24h desc.",
     groups,
   };
 }
