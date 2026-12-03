@@ -562,15 +562,27 @@ async function GrowthBody({
             <div className="grid grid-cols-2 gap-3 content-start">
               <Kpi tone="dark" label="Videos" value={formatCount(summary.totalVideos)} />
               <Kpi label="Vistas totales" value={formatCount(summary.totalViews)} />
+              {/* "Histórico": mide el rendimiento de lo PUBLICADO en esa
+                  franja, no cuándo está conectada tu audiencia (eso solo lo da
+                  el FollowerActivity de TikTok Studio). Mediana, no promedio:
+                  con promedio un solo viral se llevaba la franja. */}
               <Kpi
-                label="Mejor día"
+                label="Mejor día (histórico)"
                 value={bestDay ? bestDay.label : "—"}
-                hint={bestDay ? `${formatCount(Math.round(bestDay.avgViews))} vistas prom.` : undefined}
+                hint={
+                  bestDay
+                    ? `mediana ${formatCount(Math.round(bestDay.medianViews))} vistas · ${bestDay.count} videos`
+                    : undefined
+                }
               />
               <Kpi
-                label="Mejor hora"
+                label="Mejor hora (histórico)"
                 value={bestHour ? bestHour.label : "—"}
-                hint={bestHour ? `${formatCount(Math.round(bestHour.avgViews))} vistas prom.` : undefined}
+                hint={
+                  bestHour
+                    ? `mediana ${formatCount(Math.round(bestHour.medianViews))} vistas · ${bestHour.count} videos`
+                    : undefined
+                }
               />
               <Kpi
                 label="Engagement ponderado"
