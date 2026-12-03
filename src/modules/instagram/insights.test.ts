@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { fetchMediaInsights, InstagramApiError } from "./api";
+import { fetchMediaInsights, InstagramApiError, resetInsightsFallback } from "./api";
 import { toVideoMetrics } from "./mappers";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  resetInsightsFallback();
 });
 
 /** Respuesta de insights con forma real de la Graph API. */
@@ -51,6 +52,33 @@ describe("fetchMediaInsights", () => {
     expect(asked).toHaveLength(2);
     expect(asked[1]).not.toContain("reach");
     expect(out).toEqual({ views: 10, likes: 2 });
+  });
+
+  test("once the extras are rejected, later calls skip them (no double cost per Reel)", async () => {
+    const asked = mockFetch((metrics) =>
+      metrics.includes("reach")
+        ? { status: 400, body: { error: { code: 100, message: "does not support the metrics: reach" } } }
+        : { status: 200, body: insights({ views: 10 }) },
+    );
+    await fetchMediaInsights("t", "m1");
+    await fetchMediaInsights("t", "m2");
+    await fetchMediaInsights("t", "m3");
+    // 2 llamadas para el primero (rechazo + base), 1 para cada uno de los demás.
+    expect(asked).toHaveLength(4);
+  });
+
+  test("a #100 for a deleted media is NOT retried", async () => {
+    const asked = mockFetch(() => ({
+      status: 400,
+      body: {
+        error: {
+          code: 100,
+          message: "Unsupported get request. Object with ID '1' does not exist",
+        },
+      },
+    }));
+    await expect(fetchMediaInsights("t", "m1")).rejects.toBeInstanceOf(InstagramApiError);
+    expect(asked).toHaveLength(1);
   });
 
   test("other errors are not retried", async () => {

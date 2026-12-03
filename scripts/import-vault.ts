@@ -111,7 +111,12 @@ function toFicha(path: string, fm: Frontmatter): Ficha {
     publishedOn: dateOnly(firstString(fm, "publicado", "fecha")),
     tiktokId: firstString(fm, "stats.tiktok.id") ?? tiktokIdFromUrl(url),
     instagramId: firstString(fm, "stats.instagram.id"),
-    reelsIds: [asString(fm.reels_id)].filter((v): v is string => v !== null),
+    // `reels_id` puede traer varios ids (ficha cross-posteada: uno por
+    // plataforma), como lista YAML o separados por comas.
+    reelsIds: (Array.isArray(fm.reels_id) ? fm.reels_id : [fm.reels_id])
+      .flatMap((v) => (asString(v) ?? "").split(","))
+      .map((v) => v.trim())
+      .filter((v) => v.length > 0),
     frontmatter: fm as Record<string, unknown>,
   };
 }
@@ -255,6 +260,37 @@ for (let i = 0; i < rows.length; i += CHUNK) {
 }
 console.log(`\nEscritas ${rows.length} filas en ra_video_meta.`);
 
+// Filas viejas: si una ficha de ESTE vault apuntaba a otro video (un emparejado
+// que luego se corrigió en la ficha) o ya no empareja, su fila anterior seguía
+// ahí prestándole la voz/experimento a un video ajeno. Se borran solo las de
+// fichas que existen en este vault: una ficha borrada no es prueba de nada.
+const fichaPaths = new Set(fichas.map((f) => f.path));
+const keep = new Set(report.matches.map((m) => m.videoId));
+const existing: { video_id: string; ficha_path: string }[] = [];
+for (let from = 0; ; from += 1000) {
+  const { data, error } = await supabase
+    .from("ra_video_meta")
+    .select("video_id, ficha_path")
+    .order("video_id")
+    .range(from, from + 999);
+  if (error) fail(`No pude leer ra_video_meta: ${error.message}`);
+  existing.push(...(data ?? []));
+  if (!data || data.length < 1000) break;
+}
+const stale = existing
+  .filter((r) => fichaPaths.has(r.ficha_path) && !keep.has(r.video_id))
+  .map((r) => r.video_id);
+for (let i = 0; i < stale.length; i += 150) {
+  const { error } = await supabase
+    .from("ra_video_meta")
+    .delete()
+    .in("video_id", stale.slice(i, i + 150));
+  if (error) fail(`No pude borrar filas viejas de ra_video_meta: ${error.message}`);
+}
+if (stale.length > 0) {
+  console.log(`Borradas ${stale.length} filas viejas (fichas que ya no apuntan a ese video).`);
+}
+
 if (!WRITE_BACK) {
   if (fuzzy.length > 0) {
     console.log(
@@ -265,11 +301,20 @@ if (!WRITE_BACK) {
   process.exit(0);
 }
 
-// Solo las difusas: las exactas ya traen su id en el frontmatter.
-const pending = fuzzy.filter((m) => m.ficha.reelsIds.length === 0);
-console.log(`\nEscribiendo \`reels_id\` en ${pending.length} fichas del vault...`);
+// Solo las difusas: las exactas ya traen su id en el frontmatter. Una ficha
+// cross-posteada puede emparejar por similitud en las DOS plataformas: se
+// escribe UNA línea con ambos ids (dos claves `reels_id` repetidas romperían
+// el YAML y el parser se quedaría solo con la última).
+const pendingByFicha = new Map<string, { ficha: (typeof fuzzy)[number]["ficha"]; ids: string[] }>();
+for (const m of fuzzy) {
+  if (m.ficha.reelsIds.length > 0) continue;
+  const entry = pendingByFicha.get(m.ficha.path) ?? { ficha: m.ficha, ids: [] };
+  entry.ids.push(m.externalId);
+  pendingByFicha.set(m.ficha.path, entry);
+}
+console.log(`\nEscribiendo \`reels_id\` en ${pendingByFicha.size} fichas del vault...`);
 let written = 0;
-for (const m of pending) {
+for (const m of pendingByFicha.values()) {
   const file = join(vaultPath, ...m.ficha.path.split("/"));
   const text = await readFile(file, "utf8");
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
@@ -277,7 +322,8 @@ for (const m of pending) {
   if (open !== 0) continue;
   const close = text.indexOf(`${eol}---`, 3);
   if (close === -1) continue;
-  const line = `reels_id: "${m.externalId}"`;
+  if (/^reels_id:/m.test(text.slice(0, close))) continue; // ya la tiene
+  const line = `reels_id: "${m.ids.join(",")}"`;
   const updated = text.slice(0, close) + eol + line + text.slice(close);
   await writeFile(file, updated, "utf8");
   written += 1;

@@ -114,7 +114,14 @@ export async function captureInstagram(): Promise<AccountCapture[]> {
     since,
     maxReels: RECENT_MAX_REELS,
   });
-  const result = await persistOverview(overview.account, overview.videos);
+  // Sin los Reels cuyos insights fallaron: sus vistas son un 0 de relleno, y
+  // guardarlo hundiría la serie (−N un día, +N al siguiente). La rotación ya
+  // hacía lo mismo; se recapturan en la próxima corrida.
+  const failed = new Set(overview.insightsFailed);
+  const result = await persistOverview(
+    overview.account,
+    overview.videos.filter((v) => !failed.has(v.video.externalId)),
+  );
 
   // 2. Rotación: snapshots de los Reels viejos más "olvidados" de ESTA cuenta.
   const justCaptured = new Set(overview.videos.map((v) => v.video.externalId));

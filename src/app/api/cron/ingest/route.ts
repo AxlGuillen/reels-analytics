@@ -77,6 +77,18 @@ export async function GET(request: NextRequest) {
     );
   }
   const withComments = commentsParam === "instagram";
+  // Comentarios + ingesta completa de IG en la MISMA llamada serían ~185
+  // llamadas a Instagram en la misma hora (el rate limit es ~200): los
+  // comentarios van en una corrida sin Instagram (la Action de las 20:00).
+  if (withComments && platforms.includes("instagram")) {
+    return NextResponse.json(
+      {
+        error:
+          "comments=instagram va con ?platform=tiktok: junto con la ingesta de Instagram se pasaría del rate limit de IG",
+      },
+      { status: 400 },
+    );
+  }
 
   // La limpieza de OAuth es mantenimiento: va en el mismo lote y su fallo no
   // debe afectar a la ingesta (por eso `allSettled`).

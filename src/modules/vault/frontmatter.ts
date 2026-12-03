@@ -108,7 +108,9 @@ export function parseNote(text: string): ParsedNote | null {
   for (const line of head.split("\n")) {
     if (line.trim().length === 0 || line.trimStart().startsWith("#")) continue;
     const indent = line.length - line.trimStart().length;
-    const match = /^([A-Za-z0-9_-]+):(.*)$/.exec(line.trim());
+    // Letras Unicode: una clave como `reacción:` que no se entendiera dejaría
+    // abierto el mapa anterior y sus hijos caerían dentro de él.
+    const match = /^([\p{L}\p{N}_-]+):(.*)$/u.exec(line.trim());
     if (!match) continue; // línea que no entendemos: se ignora, no se aborta
 
     while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {

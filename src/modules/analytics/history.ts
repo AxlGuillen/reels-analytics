@@ -388,11 +388,12 @@ export interface VideoCalendarSeries {
  * el dato no estaba sin usar: no estaba presente (ver cabecera de `timeline.ts`).
  *
  * `capturedSince` recorta los snapshots (no los videos) para lecturas que solo
- * reportan semanas recientes. Ojo al consumirlo: el primer punto de una serie
- * recortada NO es la primera foto del video, así que su "tramo 0" sale inflado
- * — cae en la semana de publicación del video (vieja) y en el margen, por lo
- * que quien recorta debe pedir un margen antes de su ventana y descartar todo
- * lo anterior a ella (ver `getFollowerReport`).
+ * reportan periodos recientes. El primer punto de una serie recortada NO es la
+ * primera foto del video, así que su "tramo 0" sale inflado; pero cae en el
+ * periodo de PUBLICACIÓN del video, que es anterior a `capturedSince` (un video
+ * publicado después tiene su primera foto real dentro del recorte). Así que
+ * todo periodo ≥ `capturedSince` sale exacto, y quien recorta debe descartar lo
+ * anterior (ver `getFollowerReport`, verificado contra la lectura completa).
  */
 export async function readSnapshotSeries(
   options: ReadGrowthOptions = {},
