@@ -86,6 +86,12 @@ export const MCP_TOOLS = [
     description:
       "Qué videos coincidieron con los picos de seguidores: lo que ganó su cuenta el día de publicación y el siguiente, marcando cuando dos videos comparten ventana. Correlación, no causalidad.",
   },
+  {
+    name: "search_comments",
+    title: "Buscar en comentarios",
+    description:
+      "Busca en los comentarios de los Reels de Instagram (TikTok no los da por API): filtro por texto (query), cuenta, video o ventana, y conteo de menciones por término (terms) — p. ej. la lista de campeones para ver cuáles pide la audiencia. Ignora mayúsculas, acentos y apóstrofes.",
+  },
 ] as const satisfies readonly McpToolInfo[];
 
 export type McpToolName = (typeof MCP_TOOLS)[number]["name"];
