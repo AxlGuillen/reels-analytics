@@ -237,44 +237,8 @@ export function captionStats(rows: VideoWithMetrics[]): Bucket[] {
   });
 }
 
-export interface MonthGained {
-  month: string;
-  label: string;
-  /** vistas ganadas en el mes según los deltas entre snapshots consecutivos. */
-  gained: number;
-}
-
-/**
- * Momentum del catálogo: vistas GANADAS por mes calendario, sumando el delta
- * entre snapshots consecutivos de cada video (atribuido al mes de la captura).
- * Responde "¿cuánto creció todo mi contenido este mes?" — distinto de
- * `videosByPublishMonth` ("¿cómo rindió lo publicado este mes?"). El primer
- * snapshot de un video no aporta delta (lo previo no se observó). Los deltas
- * negativos (correcciones de la plataforma) se suman tal cual.
- */
-export function gainedByMonth(
-  seriesList: { capturedAt: Date; views: number }[][],
-  timeZone = CREATOR_TIMEZONE,
-): MonthGained[] {
-  const sums = new Map<string, number>();
-  for (const series of seriesList) {
-    const sorted = [...series].sort(
-      (a, b) => a.capturedAt.getTime() - b.capturedAt.getTime(),
-    );
-    for (let i = 1; i < sorted.length; i++) {
-      const key = monthKey(sorted[i].capturedAt, timeZone);
-      const delta = sorted[i].views - sorted[i - 1].views;
-      sums.set(key, (sums.get(key) ?? 0) + delta);
-    }
-  }
-  return [...sums.entries()]
-    .map(([month, gained]) => ({
-      month,
-      label: monthLabel(month),
-      gained: Math.round(gained),
-    }))
-    .sort((a, b) => (a.month < b.month ? -1 : 1));
-}
+// `gainedByMonth` / `MonthGained` viven en `./timeline`: eran un segundo bucle
+// de deltas en paralelo a `buildTimeline` y hoy se derivan de él.
 
 export interface ContentTypeStat {
   key: ContentTypeKey | null;
