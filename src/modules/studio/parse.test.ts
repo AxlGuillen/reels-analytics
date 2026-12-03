@@ -179,3 +179,66 @@ describe("parseStudioSheet", () => {
     ).toThrow('"Algo raro"');
   });
 });
+
+
+describe("QA dic 2026: casos que escribían datos equivocados en silencio", () => {
+  test("DD/MM is decided per column: 05/11 is not May when the column has 25/11", () => {
+    const t = parseStudioSheet(
+      "Overview.csv",
+      [
+        ["Fecha", "Visualizaciones de videos"],
+        ["05/11/2026", "100"],
+        ["25/11/2026", "200"],
+      ],
+      REF,
+    );
+    expect(t.rows.map((r) => r.date)).toEqual(["2026-11-05", "2026-11-25"]);
+  });
+
+  test("an all-ambiguous column follows the header language", () => {
+    const es = parseStudioSheet("Overview.csv", [["Fecha", "Vistas"], ["05/11/2026", "1"]], REF);
+    expect(es.rows[0]!.date).toBe("2026-11-05");
+    const en = parseStudioSheet("Overview.csv", [["Date", "Video Views"], ["05/11/2026", "1"]], REF);
+    expect(en.rows[0]!.date).toBe("2026-05-11");
+  });
+
+  test("fractions with a leading zero are decimals, not thousands", () => {
+    expect(parseNumber("0.125")).toBe(0.125);
+    expect(parseNumber("0,336")).toBeCloseTo(0.336);
+    expect(parseNumber("1.250")).toBe(1250);
+  });
+
+  test("a share without % above 1 is read as percentage points", () => {
+    const t = parseStudioSheet("FollowerGender.csv", [["Gender", "Distribution"], ["Male", "87"], ["Female", "0.13"]], REF);
+    expect(t.rows).toEqual([
+      { gender: "Male", share: 0.87 },
+      { gender: "Female", share: 0.13 },
+    ]);
+  });
+
+  test("a Total row is not a territory", () => {
+    const t = parseStudioSheet(
+      "FollowerTopTerritories.csv",
+      [["Top territories", "Distribution"], ["Mexico", "33.6%"], ["Total", "100%"]],
+      REF,
+    );
+    expect(t.rows.map((r) => r.territory)).toEqual(["Mexico"]);
+    expect(t.skipped).toBe(1);
+  });
+
+  test("a filename hint that does not fit fails instead of picking another kind", () => {
+    expect(() =>
+      parseStudioSheet(
+        "Follower activity.csv",
+        [["Date", "Hour", "Followers"], ["November 30", "20", "4,272"]],
+        REF,
+      ),
+    ).toThrow("follower_activity");
+  });
+
+  test("8PM without space and hour ranges", () => {
+    expect(parseHour("8PM")).toBe(20);
+    expect(parseHour("00:00 - 01:00")).toBe(0);
+    expect(parseHour("8:00 p. m. - 9:00 p. m.")).toBe(20);
+  });
+});

@@ -638,8 +638,13 @@ columna por alias en inglés y español, decide el tipo por encabezados + nombre
 no encaja **falla listando los encabezados que encontró** (con el primer archivo real se
 completan los alias). Dos trampas cubiertas: Studio omite el año ("November 30" → el año que deja
 la fecha en o antes de la descarga) y "Active followers" no debe caer en "Followers" (match exacto
-de alias). Cada tipo de descarga hace upsert SOLO de sus columnas, así Overview no borra lo que
-dejó Viewers ese día. Lectura: `/growth` gana "Cuándo está conectada tu audiencia"
+de alias). Cada tipo de descarga hace upsert SOLO de sus columnas (y solo de las celdas con número, agrupando
+por conjunto de columnas: PostgREST rellena con NULL lo que falte en un lote), así Overview no
+borra lo que dejó Viewers ese día ni un "--" pisa un valor. El import es **todo o nada**: si un
+archivo no se reconoce, no escribe ninguno. Otras trampas que cazó el QA de dic 2026: el orden
+DD/MM vs MM/DD se decide por COLUMNA (por celda, "05/11" salía 11 de mayo junto a un "25/11"
+correcto), "0.125" es una fracción, una fila "Total" no es un país, y si el nombre del archivo
+sugiere un tipo cuyas columnas no están, falla en vez de elegir otro. Lectura: `/growth` gana "Cuándo está conectada tu audiencia"
 (`growth/audience-activity.tsx`, no se pinta sin datos), y el MCP `get_audience_activity` y
 `get_studio_daily` (vistas oficiales junto al estimado por snapshots, `snapshotVsStudio`). **Lo que
 falta a propósito**: usar Studio como verdad DENTRO del Overview/timeline (reemplazar los días con

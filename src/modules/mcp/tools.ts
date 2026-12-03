@@ -1173,14 +1173,27 @@ export async function getStudioDaily(
         readStudioDaily(a.accountId, sinceDay),
         readSnapshotSeries({ account: { accountId: a.accountId } }, capturedSince),
       ]);
-      const estimated = new Map(
+      const buckets = new Map(
         buildTimeline({ publishedAt: [], series, followerDeltas: [] }, "day").map((b) => [
           b.bucket,
-          b.viewsGained,
+          b,
         ]),
       );
+      // Días antes de la primera captura de la cuenta: sin estimado (null),
+      // no "0 vistas" — un 0 se leería como que el estimado se quedó corto.
+      const firstCapture = series
+        .flatMap((v) => v.points.map((p) => p.capturedAt.getTime()))
+        .reduce((min, t) => Math.min(min, t), Infinity);
+      const firstDay = Number.isFinite(firstCapture)
+        ? dayKey(new Date(firstCapture), CREATOR_TIMEZONE)
+        : null;
       const days = studio.map((d) => {
-        const snapshotViews = estimated.get(d.day) ?? 0;
+        const covered = firstDay !== null && d.day >= firstDay;
+        const bucket = buckets.get(d.day);
+        const snapshotViews = covered ? (bucket?.viewsGained ?? 0) : null;
+        // La parte del tramo publicación → 1.ª captura: vistas reales cuyo día
+        // no se observó. Si pesa, el cociente de ese día no es comparable.
+        const snapshotViewsEstimated = covered ? (bucket?.viewsGainedEstimated ?? 0) : null;
         const viewers =
           d.newViewers !== null && d.returningViewers !== null
             ? d.newViewers + d.returningViewers
@@ -1188,8 +1201,11 @@ export async function getStudioDaily(
         return {
           ...d,
           snapshotViews,
+          snapshotViewsEstimated,
           snapshotVsStudio:
-            d.views && d.views > 0 ? Number((snapshotViews / d.views).toFixed(3)) : null,
+            snapshotViews !== null && d.views && d.views > 0
+              ? Number((snapshotViews / d.views).toFixed(3))
+              : null,
           returningShare:
             viewers && viewers > 0 ? Number((d.returningViewers! / viewers).toFixed(3)) : null,
           followersPer1kViews:
@@ -1208,7 +1224,11 @@ export async function getStudioDaily(
         totals: days.length
           ? {
               studioViews,
+              // Solo días con las DOS cifras, para que el total sea comparable.
               snapshotViews: sum((x) => (x.views !== null ? x.snapshotViews : null)),
+              studioViewsComparable: sum((x) =>
+                x.views !== null && x.snapshotViews !== null ? x.views : null,
+              ),
               profileViews: sum((x) => x.profileViews),
               followersGained: sum((x) => x.followersGained),
             }
@@ -1219,7 +1239,7 @@ export async function getStudioDaily(
   );
   return {
     sinceDays,
-    note: "views/profileViews/newViewers/returningViewers/followersGained son los de TikTok Studio (importados de sus descargas: verdad oficial). snapshotViews = lo que estima Reels Analytics con deltas de snapshots para ese día (hora del creador); snapshotVsStudio < 1 = el estimado se queda corto. Sin filas (studioDays = 0) → no hay descargas importadas en la ventana (docs/importar-studio.md).",
+    note: "views/profileViews/newViewers/returningViewers/followersGained son los de TikTok Studio (importados de sus descargas: verdad oficial). snapshotViews = lo que estima Reels Analytics con deltas de snapshots para ese día (hora del creador); null = día anterior a la primera captura de la cuenta (sin estimado, no 0). snapshotViewsEstimated = parte de snapshotViews que viene del tramo publicación → 1.ª captura (reparto no observado: si pesa, ese día no es comparable). snapshotVsStudio < 1 = el estimado se queda corto. totals.snapshotViews se compara contra totals.studioViewsComparable (mismos días). Sin filas (studioDays = 0) → no hay descargas importadas en la ventana (docs/importar-studio.md).",
     accounts: results,
   };
 }

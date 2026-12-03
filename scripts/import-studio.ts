@@ -177,12 +177,47 @@ if (!write) {
   process.exit(failures > 0 && parsed.length === 0 ? 1 : 0);
 }
 
+// Todo o nada: si un archivo no se reconoció, no se escribe ninguno. Importar
+// la mitad de una descarga deja días con Overview y sin Viewers, y obliga a
+// adivinar después qué faltó.
+if (failures > 0) {
+  console.error(
+    `\nNo se escribió nada: ${failures} archivo(s) no se reconocieron (✗ arriba). Corrige los alias o quita esos archivos y repite.`,
+  );
+  process.exit(1);
+}
+
 // ------------------------------------------------------------ escritura
 
 const num = (v: unknown) => (typeof v === "number" ? Math.round(v) : null);
 let written = 0;
 
 async function upsert<T extends keyof Database["public"]["Tables"]>(
+  table: T,
+  input: Database["public"]["Tables"][T]["Insert"][],
+  onConflict: string,
+) {
+  // Una llave repetida dentro del mismo upsert hace fallar a Postgres ("ON
+  // CONFLICT DO UPDATE command cannot affect row a second time"): gana la
+  // última fila de cada llave.
+  const keyCols = onConflict.split(",");
+  const byKey = new Map<string, (typeof input)[number]>();
+  for (const row of input) {
+    const r = row as Record<string, unknown>;
+    byKey.set(keyCols.map((k) => String(r[k])).join("|"), row);
+  }
+  // Y PostgREST rellena con NULL las columnas que falten en algunas filas de
+  // un mismo lote: se agrupan por conjunto de columnas, así una celda vacía no
+  // borra lo que dejó otra importación.
+  const groups = new Map<string, (typeof input)[number][]>();
+  for (const row of byKey.values()) {
+    const sig = Object.keys(row as object).sort().join(",");
+    groups.set(sig, [...(groups.get(sig) ?? []), row]);
+  }
+  for (const rows of groups.values()) await upsertChunks(table, rows, onConflict);
+}
+
+async function upsertChunks<T extends keyof Database["public"]["Tables"]>(
   table: T,
   rows: Database["public"]["Tables"][T]["Insert"][],
   onConflict: string,
@@ -215,7 +250,11 @@ for (const { sheet, table } of parsed) {
       table.rows.map((r) => ({
         ...base,
         day: r.date as string,
-        ...Object.fromEntries(present.map((c) => [c, num(r[c])])),
+        // Solo las celdas con número: un "--" o una celda vacía no pisa con
+        // NULL lo que otra importación guardó para ese día.
+        ...Object.fromEntries(
+          present.filter((c) => typeof r[c] === "number").map((c) => [c, num(r[c])]),
+        ),
       })),
       "account_id,day",
     );

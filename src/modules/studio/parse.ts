@@ -215,7 +215,9 @@ export function parseNumber(raw: unknown): number | null {
     const sep = lastComma >= 0 ? "," : lastDot >= 0 ? "." : null;
     if (sep) {
       const parts = s.split(sep);
-      const thousands = parts.length > 2 || parts.at(-1)!.length === 3;
+      // "0.125" es una fracción, no 125: un conteo nunca empieza en 0.
+      const leadingZero = /^-?0$/.test(parts[0]);
+      const thousands = !leadingZero && (parts.length > 2 || parts.at(-1)!.length === 3);
       s = thousands ? parts.join("") : parts.join(".");
     }
   }
@@ -251,7 +253,13 @@ const pad = (n: number) => String(n).padStart(2, "0");
  * son del pasado — una descarga del 2 de enero con "December 30" es del año
  * anterior.
  */
-export function parseStudioDate(raw: unknown, reference: Date): string | null {
+export type DateOrder = "mdy" | "dmy";
+
+export function parseStudioDate(
+  raw: unknown,
+  reference: Date,
+  order: DateOrder = "mdy",
+): string | null {
   if (raw instanceof Date) {
     return Number.isNaN(raw.getTime())
       ? null
@@ -259,7 +267,7 @@ export function parseStudioDate(raw: unknown, reference: Date): string | null {
   }
   if (typeof raw === "number" && raw > 20_000 && raw < 80_000) {
     // Número de serie de Excel (días desde 1899-12-30).
-    return parseStudioDate(new Date(Date.UTC(1899, 11, 30) + raw * 86_400_000), reference);
+    return parseStudioDate(new Date(Date.UTC(1899, 11, 30) + raw * 86_400_000), reference, order);
   }
   if (typeof raw !== "string") return null;
   const s = raw.trim();
@@ -271,8 +279,12 @@ export function parseStudioDate(raw: unknown, reference: Date): string | null {
   if (m) {
     const year = m[3].length === 2 ? 2000 + +m[3] : +m[3];
     const [a, b] = [+m[1], +m[2]];
-    // TikTok en inglés usa MM/DD; si el primero pasa de 12, es DD/MM.
-    return a > 12 ? valid(year, b, a) : valid(year, a, b);
+    // El orden lo decide la COLUMNA (`dateOrderOf`), no la celda: decidirlo
+    // celda por celda leía "25/11" bien y "05/11" como 11 de mayo.
+    // Si el orden de la columna da un mes imposible (> 12), la celda solo
+    // admite la otra lectura: no es adivinar, es la única fecha posible.
+    const [month, day] = order === "dmy" ? [b, a] : [a, b];
+    return month > 12 ? valid(year, day, month) : valid(year, month, day);
   }
 
   const words = normalizeHeader(s).split(" ").filter((w) => w !== "de" && w !== "del");
@@ -289,6 +301,26 @@ export function parseStudioDate(raw: unknown, reference: Date): string | null {
   return valid(candidate > endOfRef ? refY - 1 : refY, month, day);
 }
 
+/**
+ * Orden día/mes de una columna de fechas numéricas, decidido UNA vez: si alguna
+ * celda trae el primer número > 12 es DD/MM, si alguna trae el segundo > 12 es
+ * MM/DD. Si ninguna lo delata (todas ≤ 12), el idioma del encabezado decide:
+ * "Fecha" → DD/MM, "Date" → MM/DD.
+ */
+export function dateOrderOf(cells: unknown[], header: string): DateOrder {
+  let dmy = false;
+  let mdy = false;
+  for (const c of cells) {
+    if (typeof c !== "string") continue;
+    const m = c.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}$/);
+    if (!m) continue;
+    if (+m[1] > 12) dmy = true;
+    if (+m[2] > 12) mdy = true;
+  }
+  if (dmy !== mdy) return dmy ? "dmy" : "mdy";
+  return normalizeHeader(header) === "fecha" ? "dmy" : "mdy";
+}
+
 function valid(y: number, m: number, d: number): string | null {
   const t = new Date(Date.UTC(y, m - 1, d));
   if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
@@ -301,7 +333,8 @@ export function parseHour(raw: unknown): number | null {
   if (raw instanceof Date) return raw.getUTCHours();
   if (typeof raw !== "string") return null;
   const s = normalizeHeader(raw);
-  const m = s.match(/^(\d{1,2})(?: (\d{2}))?(?: (am|pm|a m|p m))?$/);
+  // "8PM" (sin espacio) y rangos "00:00 - 01:00" (se toma el inicio).
+  const m = s.match(/^(\d{1,2})(?: (\d{2}))?(?: ?(am|pm|a m|p m))?(?: \d.*)?$/);
   if (!m) return null;
   let h = Number(m[1]);
   const suffix = m[3]?.replace(" ", "");
@@ -347,24 +380,36 @@ export function parseStudioSheet(
     REQUIRED[k].every((c) => present.has(c)),
   );
   const hinted = FILE_HINTS.find(([re]) => re.test(file))?.[1];
-  // El nombre del archivo desempata (p. ej. una hoja con fecha + seguidores
-  // podría ser Followers u Overview); sin pista, gana el tipo más específico.
-  const kind =
-    hinted && fits.includes(hinted)
-      ? hinted
-      : fits.sort((a, b) => REQUIRED[b].length - REQUIRED[a].length)[0];
+  // El nombre del archivo manda: si dice "Follower activity" y las columnas no
+  // encajan con ese tipo, es un error — no un Followers con 24 filas por día.
+  // Sin pista, gana el tipo más específico que encaje.
+  if (hinted && !fits.includes(hinted)) {
+    throw new StudioFormatError(
+      file,
+      headers,
+      `el nombre sugiere "${hinted}" pero faltan columnas de ese tipo (${REQUIRED[hinted].join(", ")})`,
+    );
+  }
+  const kind = hinted ?? fits.sort((a, b) => REQUIRED[b].length - REQUIRED[a].length)[0];
   if (!kind) throw new StudioFormatError(file, headers, "no encaja con ningún tipo de descarga conocido");
+
+  const body = raw.slice(headerIndex + 1);
+  const dateCol = columns.indexOf("date");
+  const order =
+    dateCol >= 0
+      ? dateOrderOf(body.map((r) => r[dateCol]), String(raw[headerIndex][dateCol] ?? ""))
+      : "mdy";
 
   const rows: StudioTable["rows"] = [];
   let skipped = 0;
-  for (const cells of raw.slice(headerIndex + 1)) {
+  for (const cells of body) {
     const row: StudioTable["rows"][number] = {};
     let ok = true;
     columns.forEach((col, i) => {
       if (!col || !KEEP[kind].includes(col)) return;
       const cell = cells[i];
       if (col === "date") {
-        const d = parseStudioDate(cell, reference);
+        const d = parseStudioDate(cell, reference, order);
         if (d) row.date = d;
         else ok = false;
       } else if (col === "hour") {
@@ -373,10 +418,13 @@ export function parseStudioSheet(
         else row.hour = h;
       } else if (col === "gender" || col === "territory") {
         const label = String(cell ?? "").trim();
-        if (label) row[col] = label;
+        // Una fila "Total" no es un país ni un género.
+        if (label && !/^(total|suma|totales)$/i.test(label)) row[col] = label;
         else ok = false;
       } else {
-        const n = parseNumber(cell);
+        let n = parseNumber(cell);
+        // Una proporción sin "%" que pasa de 1 viene en puntos porcentuales.
+        if (col === "share" && n !== null && n > 1 && n <= 100) n = n / 100;
         if (n !== null) row[col] = n;
       }
     });
