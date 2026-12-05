@@ -65,6 +65,14 @@ export interface VideoMetrics {
   shares: number;
   /** guardados/colecciones; null si la plataforma no lo expone. */
   saved: number | null;
+  /**
+   * Solo Instagram (llegan en la misma llamada de insights): cuentas únicas
+   * alcanzadas y tiempo de reproducción medio/total en ms. Ausentes o null en
+   * TikTok, cuya Display API no los expone.
+   */
+  reach?: number | null;
+  avgWatchMs?: number | null;
+  totalWatchMs?: number | null;
   capturedAt: Date;
 }
 

@@ -314,4 +314,37 @@ describe.skipIf(!hasCreds)("MCP tools contra datos reales", () => {
     },
     TIMEOUT,
   );
+
+  test(
+    "get_follower_report: una fila por cuenta, semanas con dato y proyección honesta",
+    async () => {
+      const res = await tools.getFollowerReport({ platform: "tiktok", account: "@axelsine13" });
+      expect(res.accounts).toHaveLength(1);
+      const acc = res.accounts[0]!;
+      expect(acc.current).toBeGreaterThan(0);
+      expect(acc.weeks.length).toBeGreaterThan(0);
+      // Una semana completa con lecturas tiene dato de seguidores y de vistas.
+      const full = acc.weeks.at(-2)!;
+      expect(full.followersGained).not.toBeNull();
+      expect(full.viewsGained).toBeGreaterThan(0);
+      for (const p of acc.projections) {
+        if (p.projection && p.projection.weeklyPace <= 0) expect(p.projection.eta).toBeNull();
+      }
+      const all = await tools.getFollowerReport();
+      expect(all.accounts.length).toBeGreaterThan(1);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "get_follower_attribution: videos recientes con su cuenta y su ventana",
+    async () => {
+      const res = await tools.getFollowerAttribution({ sinceDays: 30 });
+      expect(res.videosInWindow).toBeGreaterThan(0);
+      expect(res.videos.length).toBeGreaterThan(0);
+      expect(res.videos[0]!.account).not.toBeNull();
+      expect(typeof res.videos[0]!.followersGained).toBe("number");
+    },
+    TIMEOUT,
+  );
 });

@@ -57,6 +57,9 @@ export function toVideoMetrics(
     comments: insights.comments ?? media.comments_count ?? 0,
     shares: insights.shares ?? 0,
     saved: insights.saved ?? null,
+    reach: insights.reach ?? null,
+    avgWatchMs: insights.ig_reels_avg_watch_time ?? null,
+    totalWatchMs: insights.ig_reels_video_view_total_time ?? null,
     capturedAt,
   };
 }
