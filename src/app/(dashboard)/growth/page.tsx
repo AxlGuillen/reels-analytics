@@ -32,6 +32,7 @@ import { getAccountScope, selectorProps } from "../account-scope";
 import { Suspense } from "react";
 import { PageTour } from "@/components/tour/page-tour";
 import { GrowthBodySkeleton } from "./growth-skeleton";
+import { AudienceActivityCard } from "./audience-activity";
 import { StatCard } from "@/components/dashboard/stat-card";
 import type { AccountSeries, ReadGrowthOptions } from "@/modules/analytics/history";
 import {
@@ -591,6 +592,9 @@ async function GrowthBody({
               />
             </div>
           </section>
+
+          {/* Actividad real de seguidores (TikTok Studio); no se pinta sin datos. */}
+          <AudienceActivityCard scope={scope} />
 
           {/* Formato y caption */}
           <section className="grid gap-4 lg:grid-cols-2">

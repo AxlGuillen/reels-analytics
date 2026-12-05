@@ -65,7 +65,8 @@ expone la analítica persistida como tools de solo lectura (`modules/mcp/tools.t
 search_videos, get_video_stats con corte por edad, get_top_videos, get_growth_summary,
 get_activity_timeline día/semana/mes, get_hashtag_stats, compare_platforms,
 get_breakouts, get_script_stats_block → YAML para el frontmatter de guiones,
-compare_groups, get_follower_report, get_follower_attribution, search_comments)
+compare_groups, get_follower_report, get_follower_attribution, search_comments,
+get_audience_activity, get_studio_daily)
 para consumirla desde Claude — p. ej. cruzar los guiones del vault de Obsidian con el
 rendimiento real. **Alcance**: sin `account` las tools leen TODAS las cuentas (como el panel);
 con `account` (@handle, con o sin @) solo esa — `scopeFor` en `tools.ts` falla con la lista de
@@ -627,6 +628,29 @@ Action imprime solo estados y conteos (logs públicos). MCP
 `search_comments`: filtro por texto y conteo de menciones por término (`terms`, p. ej. la lista
 de campeones), ignorando mayúsculas, acentos y apóstrofes. TikTok fuera: sin API de comentarios.
 
+**Import de TikTok Studio (dic 2026):** `scripts/import-studio.ts` (local, bun; `.zip`/`.xlsx`/
+`.csv`, dry-run por defecto, `--write`) guarda las descargas en `ra_studio_daily` (vistas
+oficiales, visitas al perfil, público nuevo/recurrente, seguidores; llave `(account_id, day)`),
+`ra_studio_follower_activity` (`(account_id, day, hour)`) y `ra_studio_demographics`. `exceljs` y
+`jszip` son **devDependencies** solo del script: nunca entran al bundle. **El formato NO está
+confirmado con archivos reales**: `modules/studio/parse.ts` (puro y testeado) reconoce cada
+columna por alias en inglés y español, decide el tipo por encabezados + nombre de archivo, y si
+no encaja **falla listando los encabezados que encontró** (con el primer archivo real se
+completan los alias). Dos trampas cubiertas: Studio omite el año ("November 30" → el año que deja
+la fecha en o antes de la descarga) y "Active followers" no debe caer en "Followers" (match exacto
+de alias). Cada tipo de descarga hace upsert SOLO de sus columnas (y solo de las celdas con número, agrupando
+por conjunto de columnas: PostgREST rellena con NULL lo que falte en un lote), así Overview no
+borra lo que dejó Viewers ese día ni un "--" pisa un valor. El import es **todo o nada**: si un
+archivo no se reconoce, no escribe ninguno. Otras trampas que cazó el QA de dic 2026: el orden
+DD/MM vs MM/DD se decide por COLUMNA (por celda, "05/11" salía 11 de mayo junto a un "25/11"
+correcto), "0.125" es una fracción, una fila "Total" no es un país, y si el nombre del archivo
+sugiere un tipo cuyas columnas no están, falla en vez de elegir otro. Lectura: `/growth` gana "Cuándo está conectada tu audiencia"
+(`growth/audience-activity.tsx`, no se pinta sin datos), y el MCP `get_audience_activity` y
+`get_studio_daily` (vistas oficiales junto al estimado por snapshots, `snapshotVsStudio`). **Lo que
+falta a propósito**: usar Studio como verdad DENTRO del Overview/timeline (reemplazar los días con
+fila de Studio). Se deja para cuando haya datos reales que validen el mapeo: meterlo sin datos
+habría tocado las formas cacheadas del Overview a ciegas. Guía en `docs/importar-studio.md`.
+
 **"Mejor día / mejor hora" = rendimiento histórico, NO audiencia conectada:** `bestBucket`
 (`insights.ts`) elige por **MEDIANA** de vistas y exige `BEST_BUCKET_MIN` (3) videos; con
 promedio, un solo viral se llevaba la franja y de ahí salía el célebre "domingo 1:00". `Bucket`
@@ -635,7 +659,7 @@ lleva ahora `medianViews` además de `avgViews`. La zona horaria ya era correcta
 **"(histórico)"** en `/growth`, `/tiktok` e `/instagram`, y en el MCP `bestSlot` pasó a llamarse
 `bestPublishSlotByHistory` con su `n` y una nota. Lo que la pregunta de verdad pide —cuándo está
 conectada la audiencia— solo lo da el **FollowerActivity de TikTok Studio** (ninguna API oficial
-lo expone), así que llega con el import de Studio.
+lo expone): ver "Import de TikTok Studio".
 
 **Deltas de vistas — el tramo publicación → 1.ª captura cuenta (dic 2026, leer antes de
 tocar cualquier suma de "ganadas"):** `buildTimeline` (`modules/analytics/timeline.ts`) es el
@@ -920,7 +944,7 @@ src/
 > Ya aplicado en el proyecto `Axl-Projects`. Los tipos en `src/core/domain/models.ts` son la
 > fuente de verdad; el esquema los refleja. Todas las tablas llevan prefijo `ra_` (Postgres:
 > snake_case, sin guiones ni mayúsculas). Enums: `ra_platform` = `'tiktok' | 'instagram'`
-> y `ra_oauth_token_kind` (access/refresh). Las 7 primeras tablas son la analítica; las
+> y `ra_oauth_token_kind` (access/refresh). Las tablas no-`ra_oauth_*` son la analítica; las
 > `ra_oauth_*` son el authorization server del MCP (ver "Auth del MCP").
 
 Snapshots inmutables con timestamp; el histórico se construye acumulando filas.
@@ -934,6 +958,7 @@ Snapshots inmutables con timestamp; el histórico se construye acumulando filas.
 | `ra_video_snapshots` | métricas de video en el tiempo | `video_id`, `captured_at`, `views`, `likes`, `comments`, `shares`, `saved`, `reach`/`avg_watch_ms`/`total_watch_ms` (solo IG) |
 | `ra_video_meta` | ficha editorial del vault (la escribe solo `scripts/import-vault.ts`) | `video_id`, `formato`, `voz`, `experimento`, `matched_by`, `confidence` |
 | `ra_video_comments` | comentarios top-level de Reels (upsert, no snapshots) | `external_id`, `video_id`, `text`, `username`, `like_count`, `commented_at` |
+| `ra_studio_daily` / `ra_studio_follower_activity` / `ra_studio_demographics` | descargas de TikTok Studio (solo `scripts/import-studio.ts`) | llave `(account_id, day[, hour])`; vistas oficiales, visitas al perfil, público nuevo/recurrente, seguidores activos por hora |
 | `ra_oauth_clients` | clientes registrados por DCR en el MCP | `client_id`, `client_name`, `redirect_uris` |
 | `ra_oauth_codes` | authorization codes de un solo uso | `code_hash`, `code_challenge`, `expires_at` |
 | `ra_oauth_tokens` | access/refresh **hasheados** del MCP | `token_hash`, `kind`, `client_id`, `resource`, `expires_at`, `revoked_at` |
