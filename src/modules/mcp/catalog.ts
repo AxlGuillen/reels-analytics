@@ -24,7 +24,7 @@ export const MCP_TOOLS = [
     name: "get_video_stats",
     title: "Estadísticas de un video",
     description:
-      "Métricas completas de un video: actuales, vistas a N días (corte por edad, default 30), velocidad inicial, benchmark vs. lo típico de SU CUENTA e historial de snapshots.",
+      "Métricas completas de un video: actuales, vistas a N días (corte por edad, default 30), vistas a 24 h y 7 días con las horas reales que se interpolaron, velocidad inicial, benchmark vs. lo típico de SU CUENTA e historial de snapshots.",
   },
   {
     name: "get_top_videos",
@@ -66,7 +66,13 @@ export const MCP_TOOLS = [
     name: "get_growth_summary",
     title: "Resumen de crecimiento",
     description:
-      "Estado de las cuentas (seguidores), totales del catálogo, vistas ganadas por mes (momentum) y mejor día/hora para publicar, de todas las cuentas o de una (account).",
+      "Estado de las cuentas (seguidores), totales del catálogo, vistas ganadas por mes (momentum) y la mejor franja histórica para publicar (mediana, con su n), de todas las cuentas o de una (account).",
+  },
+  {
+    name: "compare_groups",
+    title: "Comparar grupos de videos",
+    description:
+      "Compara grupos de videos con MEDIANAS y vistas normalizadas por edad: vistas a 24 h y a 7 días (interpoladas entre snapshots, diciendo cuántos videos aportaron), guardados por 1.000 vistas y engagement. Agrupa por hora de publicación (hora del creador), día de la semana, tipo de contenido o cuenta. Es la tool para medir experimentos de horario o formato: los totales de por vida premian al video más viejo.",
   },
 ] as const satisfies readonly McpToolInfo[];
 

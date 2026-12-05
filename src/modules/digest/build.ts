@@ -226,9 +226,10 @@ export async function buildWeeklyDigest(): Promise<string> {
     lines.push(...durationLines);
   }
 
-  // Mejor día histórico (por vistas promedio de lo publicado ese día). La hora
-  // se omite a propósito: el timestamp es de publicación, no de visualización,
-  // así que no dice cuándo la gente realmente vio el video.
+  // Mejor día histórico: la MEDIANA de vistas de lo publicado ese día (con
+  // promedio, un solo viral se llevaba el día). La hora se omite a propósito:
+  // el timestamp es de publicación, no de visualización, así que no dice cuándo
+  // la gente realmente vio el video.
   const bestDay = bestBucket(viewsByWeekday(videos));
   if (bestDay) {
     lines.push(
