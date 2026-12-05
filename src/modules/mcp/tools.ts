@@ -22,13 +22,16 @@ import {
   bestBucket,
   CREATOR_TIMEZONE,
   engagementRate,
-  gainedByMonth,
   summarize,
   viewsByHour,
   viewsByWeekday,
   type VideoWithMetrics,
 } from "@/modules/analytics/insights";
-import { buildTimeline, type Granularity } from "@/modules/analytics/timeline";
+import {
+  buildTimeline,
+  gainedByMonth,
+  type Granularity,
+} from "@/modules/analytics/timeline";
 import {
   initialVelocity,
   toAgePoints,
@@ -245,7 +248,7 @@ export async function getActivityTimeline(params: {
   const timeline = buildTimeline(
     {
       publishedAt: videos.map((r) => r.video.publishedAt),
-      snapshotSeries,
+      series: snapshotSeries,
       followerDeltas: followerDeltasByDay(accountSeries),
     },
     granularity,
@@ -265,7 +268,7 @@ export async function getActivityTimeline(params: {
   return {
     granularity,
     dataObservedSince: firstCapture ?? null,
-    note: "Las métricas 'gained' salen de deltas entre snapshots diarios; no hay datos anteriores al inicio de la ingesta. followersGained null = sin observación ese periodo.",
+    note: "Las métricas 'gained' salen de deltas entre snapshots diarios, más el tramo publicación → 1.ª captura de cada video (atribuido al día de publicación y reportado aparte en viewsGainedEstimated). followersGained null = sin observación ese periodo.",
     buckets: timeline.filter((b) => b.bucket >= cutoffKey),
   };
 }
@@ -352,17 +355,24 @@ export async function comparePlatforms(params: { sinceDays?: number } = {}) {
       const published = videos.filter(
         (r) => r.video.publishedAt.getTime() >= cutoff,
       );
-      let viewsGained = 0;
-      for (const series of snapshotSeries) {
-        const sorted = [...series].sort(
-          (a, b) => a.capturedAt.getTime() - b.capturedAt.getTime(),
-        );
-        for (let i = 1; i < sorted.length; i++) {
-          if (sorted[i].capturedAt.getTime() >= cutoff) {
-            viewsGained += sorted[i].views - sorted[i - 1].views;
-          }
-        }
-      }
+      // Mismo primitivo que el Overview y el timeline: buckets diarios y se
+      // suman los que caen en la ventana. Antes esto era un tercer bucle de
+      // deltas inline, con su propia regla (ventana que TERMINA en la ventana)
+      // y el mismo bug del tramo 0 que el resto.
+      const daily = buildTimeline(
+        {
+          publishedAt: [],
+          series: snapshotSeries,
+          followerDeltas: [],
+        },
+        "day",
+      );
+      const inWindow = daily.filter((b) => b.bucket >= cutoffDay);
+      const viewsGained = inWindow.reduce((sum, b) => sum + b.viewsGained, 0);
+      const viewsGainedEstimated = inWindow.reduce(
+        (sum, b) => sum + b.viewsGainedEstimated,
+        0,
+      );
       const followersGained = followerDeltasByDay(accountSeries)
         .filter((d) => d.day >= cutoffDay)
         .reduce((sum, d) => sum + d.delta, 0);
@@ -383,6 +393,7 @@ export async function comparePlatforms(params: { sinceDays?: number } = {}) {
         followersGained,
         videosPublished: published.length,
         viewsGainedByCatalog: viewsGained,
+        viewsGainedEstimated,
         publishedInWindow: {
           totalViews: s.totalViews,
           avgViews: Math.round(s.avgViews),
@@ -394,7 +405,7 @@ export async function comparePlatforms(params: { sinceDays?: number } = {}) {
 
   return {
     windowDays: sinceDays,
-    note: "viewsGainedByCatalog = deltas de snapshots de TODO el catálogo en la ventana; publishedInWindow = solo lo publicado en la ventana (métricas acumuladas).",
+    note: "viewsGainedByCatalog = deltas de snapshots de TODO el catálogo en la ventana, incluido el tramo publicación → 1.ª captura de cada video; publishedInWindow = solo lo publicado en la ventana (métricas acumuladas). viewsGainedEstimated = parte de viewsGainedByCatalog cuyo reparto dentro de la ventana no se observó.",
     platforms: results,
   };
 }
@@ -584,6 +595,8 @@ export async function getGrowthSummary(
       weightedEngagement: Number(summary.weightedEngagement.toFixed(4)),
     },
     gainedByMonth: gainedByMonth(snapshotSeries),
+    gainedByMonthNote:
+      "estimated = parte de gained del tramo publicación → 1.ª captura (vistas reales, reparto no observado). Pesa en los meses anteriores al inicio de la ingesta.",
     bestSlot:
       bestDay && bestHour
         ? { day: bestDay.label, hour: bestHour.label }
