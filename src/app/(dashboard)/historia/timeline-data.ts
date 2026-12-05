@@ -266,6 +266,13 @@ export const TIMELINE: Chapter[] = [
         description:
           "Con una sola captura diaria, las \"vistas a 24 h\" de un video de las 12:00 y de uno de las 19:00 se estiman desde puntos muy distintos de su curva. Ahora el estimado va en horas y dice cuánto se interpoló, una GitHub Action añade una segunda captura a las 20:00 sin gastar un cron de Vercel, y una tool nueva compara grupos de videos por medianas. \"Mejor hora\" dejó de coronar un viral suelto.",
         sha: "132a2bd",
+      },
+      {
+        date: "2026-12-03",
+        title: "El vault entra al análisis",
+        description:
+          "Con qué voz se narró un video y a qué experimento pertenece solo existía en las fichas de Obsidian; la API nunca lo supo. Un script las empareja con los videos ya capturados —por id cuando lo traen, por parecido de título y fecha cuando no— y marca como ambiguo lo que no puede afirmar. Desde entonces se puede preguntar si la voz propia rinde más que la de Dui.",
+        sha: "28e10a3",
         tag: "Estás aquí",
       },
     ],

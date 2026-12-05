@@ -257,6 +257,69 @@ export type Database = {
         }
         Relationships: []
       }
+      ra_video_meta: {
+        Row: {
+          confidence: number
+          cuenta_ficha: string | null
+          estado: string | null
+          experimento: string | null
+          ficha_path: string
+          formato: string | null
+          frontmatter: Json
+          imported_at: string
+          matched_by: string
+          titulo: string | null
+          updated_at: string
+          video_id: string
+          voz: string | null
+        }
+        Insert: {
+          confidence?: number
+          cuenta_ficha?: string | null
+          estado?: string | null
+          experimento?: string | null
+          ficha_path: string
+          formato?: string | null
+          frontmatter?: Json
+          imported_at?: string
+          matched_by: string
+          titulo?: string | null
+          updated_at?: string
+          video_id: string
+          voz?: string | null
+        }
+        Update: {
+          confidence?: number
+          cuenta_ficha?: string | null
+          estado?: string | null
+          experimento?: string | null
+          ficha_path?: string
+          formato?: string | null
+          frontmatter?: Json
+          imported_at?: string
+          matched_by?: string
+          titulo?: string | null
+          updated_at?: string
+          video_id?: string
+          voz?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_video_meta_video_id_fkey"
+            columns: ["video_id"]
+            isOneToOne: true
+            referencedRelation: "ra_video_latest_snapshot"
+            referencedColumns: ["video_id"]
+          },
+          {
+            foreignKeyName: "ra_video_meta_video_id_fkey"
+            columns: ["video_id"]
+            isOneToOne: true
+            referencedRelation: "ra_videos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ra_video_snapshots: {
         Row: {
           captured_at: string
