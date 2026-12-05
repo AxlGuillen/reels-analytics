@@ -7,7 +7,8 @@ después, así que el estimado de cada uno se interpola desde un punto distinto 
 su curva, con un hueco de ~24 h entre fotos.
 
 La Action `.github/workflows/capture-evening.yml` añade una segunda captura a las
-**20:00 CDMX**, solo de TikTok. Con fotos a 08:00 y 20:00 el hueco baja a 12 h.
+**20:00 CDMX** de TikTok (snapshots) y, de paso, los comentarios de los Reels
+recientes de Instagram. Con fotos a 08:00 y 20:00 el hueco baja a 12 h.
 
 ## Por qué una Action y no un tercer cron de Vercel
 
@@ -17,9 +18,13 @@ de peticiones entrantes: una llamada HTTP desde fuera añade la captura sin
 consumir un slot. Y corre en la nube, no en la máquina del creador — una tarea
 programada local se cae justo cuando nadie se da cuenta.
 
-**Solo TikTok** a propósito: son ~10 llamadas por cuenta y ~10 s, así que no toca
-el presupuesto de ~155 llamadas/hora de Instagram (1 por Reel) ni se acerca a los
-60 s de `maxDuration`. El cron de las 08:00 sigue capturando ambas plataformas.
+**Snapshots solo de TikTok** a propósito: son ~10 llamadas por cuenta y ~10 s, así
+que no se acerca a los 60 s de `maxDuration`. De Instagram solo pide los
+**comentarios** (`comments=instagram`, ~16-30 llamadas): el rate limit de IG es por
+hora rodante, así que a las 20:00 no compite con las ~155 llamadas de la ingesta de
+las 08:00. La ruta rechaza `comments=instagram` junto con la ingesta de Instagram en
+la misma llamada, porque juntas pasarían del límite. El cron de las 08:00 sigue
+capturando ambas plataformas.
 
 ## Configuración (una vez)
 
@@ -37,9 +42,11 @@ ciegas.
 
 ## Probarla a mano
 
-En **Actions → Captura vespertina (TikTok) → Run workflow**. La corrida imprime
-el cuerpo de la respuesta: `platforms`, el resumen por cuenta (`accounts`) y los
-`failures`. No imprime tokens.
+En **Actions → Captura vespertina (TikTok + comentarios de IG) → Run workflow**. La
+corrida imprime **solo estados y conteos** por cuenta y de comentarios (el repo es
+público, y sus logs también: los mensajes de error, que pueden traer detalles de la
+BD o de la API, se quedan en los logs de Vercel). La Action falla si alguna cuenta
+falló, para que llegue el aviso de GitHub.
 
 Equivalente desde la terminal:
 

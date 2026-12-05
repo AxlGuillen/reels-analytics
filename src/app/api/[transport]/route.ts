@@ -19,6 +19,7 @@ import {
   getTopVideos,
   getVideoStats,
   GROUP_BY,
+  searchComments,
   searchVideos,
 } from "@/modules/mcp/tools";
 
@@ -287,6 +288,32 @@ const mcpHandler = createMcpHandler(
         },
       },
       async (args) => json(await getFollowerAttribution(args)),
+    );
+
+    server.registerTool(
+      "search_comments",
+      {
+        ...TOOL_META.search_comments,
+        inputSchema: {
+          query: z.string().min(1).max(200).optional().describe("Texto a buscar (palabra o frase)"),
+          terms: z
+            .array(z.string().min(1).max(60))
+            .max(300)
+            .optional()
+            .describe("Términos a contar (p. ej. nombres de campeones); devuelve menciones por término"),
+          account: accountSchema.optional(),
+          externalId: z.string().min(1).optional().describe("Solo los comentarios de este Reel"),
+          sinceDays: z
+            .number()
+            .int()
+            .min(1)
+            .max(365)
+            .optional()
+            .describe("Ventana por fecha del comentario; default 30"),
+          limit: z.number().int().min(1).max(200).optional().describe("Comentarios a devolver; default 50"),
+        },
+      },
+      async (args) => json(await searchComments(args)),
     );
   },
   {},

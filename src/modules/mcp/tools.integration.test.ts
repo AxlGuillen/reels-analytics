@@ -347,4 +347,19 @@ describe.skipIf(!hasCreds)("MCP tools contra datos reales", () => {
     },
     TIMEOUT,
   );
+
+  test(
+    "search_comments responde aunque aún no haya comentarios (y dice por qué)",
+    async () => {
+      const res = await tools.searchComments({ terms: ["Jhin", "Kai'Sa"], sinceDays: 30 });
+      expect(res.mentions).toHaveLength(2);
+      if (res.totals.comments === 0) {
+        expect(res.note).toContain("instagram_business_manage_comments");
+      } else {
+        expect(res.comments[0]!.video.account).not.toBeNull();
+      }
+      await expect(tools.searchComments({ account: "@nadie" })).rejects.toThrow("no encontrada");
+    },
+    TIMEOUT,
+  );
 });
