@@ -11,6 +11,8 @@ import {
   comparePlatforms,
   getActivityTimeline,
   getBreakouts,
+  getFollowerAttribution,
+  getFollowerReport,
   getGrowthSummary,
   getHashtagStats,
   getScriptStatsBlock,
@@ -239,6 +241,52 @@ const mcpHandler = createMcpHandler(
         },
       },
       async (args) => json(await compareGroups(args)),
+    );
+
+    server.registerTool(
+      "get_follower_report",
+      {
+        ...TOOL_META.get_follower_report,
+        inputSchema: {
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          goal: z
+            .number()
+            .int()
+            .min(1)
+            .max(100_000_000)
+            .optional()
+            .describe("Meta de seguidores para la proyección; default 10000"),
+          weeks: z
+            .number()
+            .int()
+            .min(1)
+            .max(52)
+            .optional()
+            .describe("Semanas recientes a devolver; default 8"),
+        },
+      },
+      async (args) => json(await getFollowerReport(args)),
+    );
+
+    server.registerTool(
+      "get_follower_attribution",
+      {
+        ...TOOL_META.get_follower_attribution,
+        inputSchema: {
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          sinceDays: z
+            .number()
+            .int()
+            .min(1)
+            .max(365)
+            .optional()
+            .describe("Ventana de publicación; default 30"),
+          limit: z.number().int().min(1).max(100).optional().describe("Default 20"),
+        },
+      },
+      async (args) => json(await getFollowerAttribution(args)),
     );
   },
   {},

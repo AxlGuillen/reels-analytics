@@ -38,6 +38,26 @@ const MEDIA_FIELDS = [
 /** Insights por Reel que necesita el dominio (likes/comments también los da). */
 const INSIGHT_METRICS = ["views", "likes", "comments", "shares", "saved"];
 
+/**
+ * Insights extra de Reels, gratis en la MISMA llamada (dic 2026, probados contra
+ * la cuenta real). Ojo: si UNA métrica de la lista no aplica al media, la API
+ * rechaza la llamada entera con #100 — `reposts` la tumbaba, y `follows` /
+ * `profile_visits` no existen para REELS. Por eso `fetchMediaInsights` reintenta
+ * con la lista base ante un #100: un extra que Meta retire no puede dejar a
+ * todos los Reels sin vistas.
+ *
+ * El reintento es SOLO para el #100 que habla de métricas: Meta también da #100
+ * a un media borrado ("Object … does not exist"), y reintentar eso gasta dos
+ * llamadas por Reel muerto en cada corrida. Y si un extra deja de existir, el
+ * fallback se recuerda el resto de la invocación: sin eso cada Reel costaría
+ * dos llamadas (~300 por corrida, por encima del rate limit de ~200/hora).
+ */
+const EXTRA_INSIGHT_METRICS = [
+  "reach",
+  "ig_reels_avg_watch_time",
+  "ig_reels_video_view_total_time",
+];
+
 /** Máximo de media por página que pedimos a la API. */
 export const MAX_MEDIA_PER_PAGE = 50;
 
@@ -130,13 +150,43 @@ export function fetchMediaPage(
 }
 
 /** Insights de un Reel, aplanados a `{ metric: value }`. */
+/** true tras el primer rechazo de los extras (vive lo que dura la invocación). */
+let extrasUnsupported = false;
+
+/** Solo para tests: olvida el fallback recordado. */
+export function resetInsightsFallback(): void {
+  extrasUnsupported = false;
+}
+
+/** #100 que se queja de una MÉTRICA (no de un media borrado o inaccesible). */
+function isUnsupportedMetricError(err: unknown): boolean {
+  return (
+    err instanceof InstagramApiError &&
+    String(err.code) === "100" &&
+    /metric/i.test(err.message)
+  );
+}
+
 export async function fetchMediaInsights(
   accessToken: string,
   mediaId: string,
 ): Promise<IgInsights> {
-  const res = await request<IgInsightsResponse>(`${mediaId}/insights`, accessToken, {
-    metric: INSIGHT_METRICS.join(","),
-  });
+  const ask = (metrics: string[]) =>
+    request<IgInsightsResponse>(`${mediaId}/insights`, accessToken, {
+      metric: metrics.join(","),
+    });
+  let res: IgInsightsResponse;
+  if (extrasUnsupported) {
+    res = await ask(INSIGHT_METRICS);
+  } else {
+    try {
+      res = await ask([...INSIGHT_METRICS, ...EXTRA_INSIGHT_METRICS]);
+    } catch (err) {
+      if (!isUnsupportedMetricError(err)) throw err;
+      res = await ask(INSIGHT_METRICS);
+      extrasUnsupported = true;
+    }
+  }
   const out: IgInsights = {};
   for (const entry of res.data) {
     out[entry.name] = entry.values[0]?.value ?? 0;

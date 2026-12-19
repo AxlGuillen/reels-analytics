@@ -273,6 +273,13 @@ export const TIMELINE: Chapter[] = [
         description:
           "Con qué voz se narró un video y a qué experimento pertenece solo existía en las fichas de Obsidian; la API nunca lo supo. Un script las empareja con los videos ya capturados —por id cuando lo traen, por parecido de título y fecha cuando no— y marca como ambiguo lo que no puede afirmar. Desde entonces se puede preguntar si la voz propia rinde más que la de Dui.",
         sha: "28e10a3",
+      },
+      {
+        date: "2026-12-03",
+        title: "Cuánto falta para los 10k",
+        description:
+          "Los seguidores ya se leen por cuenta y por semana, con cuántos trae cada 1.000 vistas y una fecha estimada para la meta al ritmo de las últimas dos y cuatro semanas, que se niega a proyectar si el ritmo es plano. En Instagram entraron el alcance y el tiempo medio de reproducción, la primera señal de retención que da una API oficial.",
+        sha: "65fed3f",
         tag: "Estás aquí",
       },
     ],

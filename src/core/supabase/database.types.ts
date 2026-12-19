@@ -322,32 +322,41 @@ export type Database = {
       }
       ra_video_snapshots: {
         Row: {
+          avg_watch_ms: number | null
           captured_at: string
           comments: number
           id: number
           likes: number
+          reach: number | null
           saved: number | null
           shares: number
+          total_watch_ms: number | null
           video_id: string
           views: number
         }
         Insert: {
+          avg_watch_ms?: number | null
           captured_at?: string
           comments: number
           id?: never
           likes: number
+          reach?: number | null
           saved?: number | null
           shares: number
+          total_watch_ms?: number | null
           video_id: string
           views: number
         }
         Update: {
+          avg_watch_ms?: number | null
           captured_at?: string
           comments?: number
           id?: never
           likes?: number
+          reach?: number | null
           saved?: number | null
           shares?: number
+          total_watch_ms?: number | null
           video_id?: string
           views?: number
         }

@@ -74,6 +74,18 @@ export const MCP_TOOLS = [
     description:
       "Compara grupos de videos con MEDIANAS y vistas normalizadas por edad: vistas a 24 h y a 7 días (interpoladas entre snapshots, diciendo cuántos videos aportaron), guardados por 1.000 vistas y engagement. Agrupa por hora de publicación (hora del creador), día de la semana, tipo de contenido, cuenta, o por lo que dice la ficha del vault: formato, voz (tts-dui vs axl) o experimento. Es LA tool para medir un experimento: los totales de por vida premian al video más viejo.",
   },
+  {
+    name: "get_follower_report",
+    title: "Reporte de seguidores",
+    description:
+      "Por cuenta: seguidores actuales, ganados por semana, seguidores por cada 1.000 vistas ganadas y proyección a una meta (default 10.000) al ritmo de las últimas 2 y 4 semanas, con fecha estimada. Sin proyección si el ritmo es ≤ 0 o falta historia.",
+  },
+  {
+    name: "get_follower_attribution",
+    title: "Seguidores por video",
+    description:
+      "Qué videos coincidieron con los picos de seguidores: lo que ganó su cuenta el día de publicación y el siguiente, marcando cuando dos videos comparten ventana. Correlación, no causalidad.",
+  },
 ] as const satisfies readonly McpToolInfo[];
 
 export type McpToolName = (typeof MCP_TOOLS)[number]["name"];

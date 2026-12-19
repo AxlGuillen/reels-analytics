@@ -239,6 +239,9 @@ export interface VideoHistoryPoint {
   comments: number;
   shares: number;
   saved: number | null;
+  /** Solo Instagram, desde dic 2026 (null antes y en TikTok). */
+  reach: number | null;
+  avgWatchMs: number | null;
 }
 
 /**
@@ -264,7 +267,7 @@ export async function readVideoHistory(
 
   const { data: snaps, error: snapErr } = await supabase
     .from("ra_video_snapshots")
-    .select("captured_at, views, likes, comments, shares, saved")
+    .select("captured_at, views, likes, comments, shares, saved, reach, avg_watch_ms")
     .eq("video_id", videoId)
     .order("captured_at", { ascending: true });
   if (snapErr) throw supabaseError("ra_video_snapshots", snapErr);
@@ -276,6 +279,8 @@ export async function readVideoHistory(
     comments: s.comments,
     shares: s.shares,
     saved: s.saved,
+    reach: s.reach,
+    avgWatchMs: s.avg_watch_ms,
   }));
 }
 
@@ -298,16 +303,16 @@ const SERIES_PUBLISHED_WITHIN_DAYS = 120;
 function fetchAllVideoSnapshots(
   supabase: ReturnType<typeof createAdminClient>,
   videoIds: string[],
+  capturedSince?: Date,
 ) {
-  return fetchByIds("ra_video_snapshots", videoIds, (chunk, from, to) =>
-    supabase
+  return fetchByIds("ra_video_snapshots", videoIds, (chunk, from, to) => {
+    let q = supabase
       .from("ra_video_snapshots")
       .select("video_id, captured_at, views, likes, comments, shares")
-      .in("video_id", chunk)
-      .order("captured_at", { ascending: true })
-      .order("id")
-      .range(from, to),
-  );
+      .in("video_id", chunk);
+    if (capturedSince) q = q.gte("captured_at", capturedSince.toISOString());
+    return q.order("captured_at", { ascending: true }).order("id").range(from, to);
+  });
 }
 
 /**
@@ -381,9 +386,18 @@ export interface VideoCalendarSeries {
  * de CADA serie para atribuir el tramo publicación → 1.ª captura. Antes esta
  * lectura seleccionaba solo `id` y terminaba en `[...byVideo.values()]`, así que
  * el dato no estaba sin usar: no estaba presente (ver cabecera de `timeline.ts`).
+ *
+ * `capturedSince` recorta los snapshots (no los videos) para lecturas que solo
+ * reportan periodos recientes. El primer punto de una serie recortada NO es la
+ * primera foto del video, así que su "tramo 0" sale inflado; pero cae en el
+ * periodo de PUBLICACIÓN del video, que es anterior a `capturedSince` (un video
+ * publicado después tiene su primera foto real dentro del recorte). Así que
+ * todo periodo ≥ `capturedSince` sale exacto, y quien recorta debe descartar lo
+ * anterior (ver `getFollowerReport`, verificado contra la lectura completa).
  */
 export async function readSnapshotSeries(
   options: ReadGrowthOptions = {},
+  capturedSince?: Date,
 ): Promise<VideoCalendarSeries[]> {
   const supabase = createAdminClient();
 
@@ -402,6 +416,7 @@ export async function readSnapshotSeries(
   const snaps = await fetchAllVideoSnapshots(
     supabase,
     videos.map((v) => v.id),
+    capturedSince,
   );
   const byVideo = new Map<string, CalendarSnapshot[]>();
   for (const s of snaps) {
