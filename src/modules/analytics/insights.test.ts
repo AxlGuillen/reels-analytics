@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import type { VideoWithMetrics } from "./insights";
 import {
   captionStats,
-  gainedByMonth,
   postingCadence,
   summarize,
   viewsByDuration,
@@ -80,35 +79,6 @@ describe("captionStats", () => {
     expect(stats.get("Corto (≤ 50)")?.count).toBe(2);
     expect(stats.get("Con pregunta")?.avgViews).toBe(300);
     expect(stats.get("Con emoji")?.avgViews).toBe(500);
-  });
-});
-
-describe("gainedByMonth", () => {
-  const snap = (iso: string, views: number) => ({
-    capturedAt: new Date(iso),
-    views,
-  });
-
-  test("sums per-month deltas across videos, first snapshot contributes none", () => {
-    const result = gainedByMonth(
-      [
-        [
-          snap("2026-06-28T12:00:00Z", 1000), // primer snapshot: sin delta
-          snap("2026-06-30T12:00:00Z", 1500), // +500 en junio
-          snap("2026-07-02T12:00:00Z", 2500), // +1000 en julio
-        ],
-        [snap("2026-07-01T12:00:00Z", 100), snap("2026-07-03T12:00:00Z", 300)], // +200 julio
-      ],
-      "UTC",
-    );
-    expect(result).toEqual([
-      { month: "2026-06", label: expect.stringContaining("2026"), gained: 500 },
-      { month: "2026-07", label: expect.stringContaining("2026"), gained: 1200 },
-    ]);
-  });
-
-  test("empty input yields no months", () => {
-    expect(gainedByMonth([], "UTC")).toEqual([]);
   });
 });
 

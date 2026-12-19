@@ -515,6 +515,36 @@ Navegar semanas/meses o el filtro de mes de `/growth` solo recorta lo cacheado. 
 - En `next dev`, un request con `Cache-Control: no-cache` (p. ej. `fetch(..., {cache:
   "no-store"})` o recarga forzada) se salta el caché: no confundirlo con un caché roto.
 
+**Deltas de vistas — el tramo publicación → 1.ª captura cuenta (dic 2026, leer antes de
+tocar cualquier suma de "ganadas"):** `buildTimeline` (`modules/analytics/timeline.ts`) es el
+**único** primitivo de deltas del proyecto. Hasta dic 2026 había TRES bucles independientes
+(`buildTimeline`, `gainedByMonth` en `insights.ts` y uno inline en `comparePlatforms`) y los
+tres arrancaban en el **segundo** snapshot de cada video, así que las vistas que un video juntó
+entre publicarse y su primera foto solo se usaban como sustraendo y no entraban en ningún
+periodo: **la suma por día daba ~46 % de lo real** (cruzado contra descargas de TikTok Studio) y
+un video con una sola foto aportaba cero. En @axelsine13 eran 3.07 M de 5.68 M vistas.
+- Ahora el **tramo 0** se atribuye al periodo de la **publicación** (misma regla de inicio de
+  ventana que el resto; si el reloj de la plataforma deja la publicación DESPUÉS de la foto, cae
+  en el bucket de la foto, nunca en el futuro). Con eso los meses jul–nov 2026 pasaron del
+  51-70 % al **91-105 %** de lo que reporta TikTok Studio; el resto se explica por el tope de
+  400 videos/cuenta y los borrados o pasados a privado.
+- `readSnapshotSeries` (`history.ts`) devuelve `VideoCalendarSeries[]` = `{ videoId,
+  publishedAt, points }`: la serie viaja **pareada** con su publicación. Antes seleccionaba solo
+  `id` de `ra_videos` y terminaba en `[...byVideo.values()]`, así que el dato no estaba sin usar,
+  **no estaba presente** — por eso el arreglo cambió la forma del dato y no solo el `i = 1`.
+- `gainedByMonth` + `MonthGained` se mudaron de `insights.ts` a `timeline.ts` y se derivan de
+  `buildTimeline`. Eso **unificó la atribución**: `gainedByMonth` usaba el mes donde TERMINA la
+  ventana, así que el Overview y `/growth` salían corridos una ventana entre sí.
+- Cada bucket lleva `viewsGainedEstimated` (la parte que viene del tramo 0): vistas reales, pero
+  sin observación de en qué día cayeron. La UI lo dice en vez de fingir precisión (nota en la
+  card de momentum de `/growth`; `viewsGainedEstimated` y `estimated` en el MCP).
+- **Invariante que faltaba y que hay que mantener** (`timeline.test.ts`): la suma de
+  `viewsGained` de todos los buckets == la suma del último snapshot de cada video. Es lo que
+  habría cazado el bug; con los datos reales cuadra exacto en las 5 cuentas.
+- Efecto de borde: el catálogo ahora reparte vistas hasta 2022 (el mes en que de verdad se
+  ganaron), así que la gráfica de momentum de `/growth` se acota a `MOMENTUM_MONTHS` (12) y lo
+  dice.
+
 **Overview (`/`, cross-platform por periodo, lee de Supabase):** ya NO lee TikTok en vivo. Usa
 `readOverviewSummary` (`modules/analytics/overview.ts`) sobre ambas plataformas. Selector de periodo
 **Semana/Mes** + navegación ◀▶ (`src/components/dashboard/period-nav.tsx`, solo query params

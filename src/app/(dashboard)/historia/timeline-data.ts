@@ -252,6 +252,13 @@ export const TIMELINE: Chapter[] = [
         description:
           "La cuenta pasa a ser la unidad de lectura, caché y suma: un selector global elige \"Todas\" o una sola, y el Overview mensual trae el desglose por cuenta del reporte. Seguidores y benchmarks se calculan por cuenta antes de sumar; el digest y el MCP leen igual que el panel.",
         sha: "e5c2d3e",
+      },
+      {
+        date: "2026-12-03",
+        title: "Las vistas que nadie contaba",
+        description:
+          "Cruzar el panel contra las descargas de TikTok Studio delató que la suma de vistas por día era el 46 % de lo real: los tres cálculos de deltas arrancaban en la segunda captura, así que todo lo que un video juntaba antes de su primera foto no entraba en ningún día. Ahora ese tramo cuenta en el día de publicación, los meses cuadran al 91-105 % con Studio y un solo cálculo de deltas sirve a todo el panel.",
+        sha: "049ffce",
         tag: "Estás aquí",
       },
     ],

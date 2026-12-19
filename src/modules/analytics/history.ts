@@ -364,15 +364,27 @@ export interface CalendarSnapshot {
   shares: number;
 }
 
+/** Serie calendario de un video, PAREADA con su fecha de publicación. */
+export interface VideoCalendarSeries {
+  videoId: string;
+  publishedAt: Date;
+  points: CalendarSnapshot[];
+}
+
 /**
  * Series calendario (capturedAt + métricas) de TODOS los videos de las cuentas
  * del alcance (por defecto, la principal), para momentum y timelines. A diferencia de `readVideoSeries`,
  * no filtra por fecha de publicación: los deltas de los videos viejos
  * (rotación) también cuentan.
+ *
+ * Trae `published_at` y conserva el id: `buildTimeline` necesita la publicación
+ * de CADA serie para atribuir el tramo publicación → 1.ª captura. Antes esta
+ * lectura seleccionaba solo `id` y terminaba en `[...byVideo.values()]`, así que
+ * el dato no estaba sin usar: no estaba presente (ver cabecera de `timeline.ts`).
  */
 export async function readSnapshotSeries(
   options: ReadGrowthOptions = {},
-): Promise<CalendarSnapshot[][]> {
+): Promise<VideoCalendarSeries[]> {
   const supabase = createAdminClient();
 
   const accountIds = (await scopedAccounts(supabase, options)).map((a) => a.id);
@@ -380,7 +392,7 @@ export async function readSnapshotSeries(
   const videos = await fetchByIds("ra_videos", accountIds, (chunk, from, to) =>
     supabase
       .from("ra_videos")
-      .select("id")
+      .select("id, published_at")
       .in("account_id", chunk)
       .order("id")
       .range(from, to),
@@ -403,5 +415,11 @@ export async function readSnapshotSeries(
     });
     byVideo.set(s.video_id, list);
   }
-  return [...byVideo.values()];
+  // Un video sin snapshots no aporta nada a los deltas; se omite (como antes).
+  return videos.flatMap((v) => {
+    const points = byVideo.get(v.id);
+    return points?.length
+      ? [{ videoId: v.id, publishedAt: new Date(v.published_at), points }]
+      : [];
+  });
 }
