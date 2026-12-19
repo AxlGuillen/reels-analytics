@@ -40,6 +40,17 @@ export interface IgInsightsResponse {
   }[];
 }
 
+/** Campos de `GET /{media-id}/comments` (solo top-level). */
+export interface IgComment {
+  id: string;
+  text?: string;
+  /** ISO 8601, p. ej. "2026-11-18T20:11:03+0000". */
+  timestamp: string;
+  like_count?: number;
+  username?: string;
+  replies?: { data: { id: string }[] };
+}
+
 /** Métricas de insights ya aplanadas (name → value). */
 export type IgInsights = Record<string, number>;
 

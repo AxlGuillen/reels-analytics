@@ -280,6 +280,13 @@ export const TIMELINE: Chapter[] = [
         description:
           "Los seguidores ya se leen por cuenta y por semana, con cuántos trae cada 1.000 vistas y una fecha estimada para la meta al ritmo de las últimas dos y cuatro semanas, que se niega a proyectar si el ritmo es plano. En Instagram entraron el alcance y el tiempo medio de reproducción, la primera señal de retención que da una API oficial.",
         sha: "65fed3f",
+      },
+      {
+        date: "2026-12-03",
+        title: "Lo que pide la audiencia",
+        description:
+          "Los comentarios de los Reels se guardan cada noche y se pueden buscar desde Claude, contando qué campeones nombra la gente para decidir la próxima guía. Como Meta responde vacío —no con un error— cuando falta el permiso, la captura lo detecta comparando contra el número de comentarios que dice tener cada Reel.",
+        sha: "0a34baa",
         tag: "Estás aquí",
       },
     ],
