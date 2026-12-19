@@ -1,4 +1,4 @@
-import { dayKey } from "@/core/lib/datetime";
+import { dayKey, hourOfDay } from "@/core/lib/datetime";
 import { accountKey, CREATOR_TIMEZONE, type VideoWithMetrics } from "./insights";
 
 /**
@@ -22,25 +22,45 @@ export interface FollowerDelta {
 }
 
 /**
- * Deltas de seguidores entre días observados. Toma la última captura de cada
- * día (puede haber varias: cron + botón) y resta contra el día observado
- * anterior; si hubo hueco, `spanDays` lo delata en vez de repartir a ciegas.
+ * Hora local de la lectura que representa a cada día: la del cron de la mañana.
+ * Las ventanas de vistas de `timeline.ts` van de 08:00 a 08:00 (se atribuyen al
+ * día donde empiezan), así que los seguidores tienen que usar el mismo corte o
+ * `followersPer1kViews` cruzaría ventanas desfasadas.
+ */
+export const FOLLOWER_ANCHOR_HOUR = 8;
+
+/**
+ * Deltas de seguidores entre días observados. De cada día toma la lectura más
+ * cercana a las `FOLLOWER_ANCHOR_HOUR` (puede haber varias: cron de la mañana,
+ * captura de las 20:00, botón) y resta contra el día observado anterior; si
+ * hubo hueco, `spanDays` lo delata en vez de repartir a ciegas.
+ *
+ * Antes tomaba la ÚLTIMA lectura del día. Con un solo cron a las 08:00 daba lo
+ * mismo, pero con la captura de las 20:00 (dic 2026) la ventana atribuida al
+ * lunes pasaba a ser lunes 20:00 → martes 20:00: 20 de sus 24 horas eran del
+ * martes, y quedaba 12 h corrida respecto de las vistas.
  *
  * Atribución: al día donde INICIA la ventana (la observación anterior), igual
- * que los deltas de vistas en `timeline.ts` — el cron corre ~08:35, así que lo
- * observado el lunes es casi todo actividad del domingo.
+ * que los deltas de vistas en `timeline.ts`.
  */
 export function dailyFollowerDeltas(
   points: { capturedAt: Date; followers: number | null }[],
   timeZone = CREATOR_TIMEZONE,
 ): FollowerDelta[] {
-  const byDay = new Map<string, { t: number; followers: number }>();
+  const byDay = new Map<string, { distance: number; t: number; followers: number }>();
   for (const p of points) {
     if (p.followers === null) continue;
     const key = dayKey(p.capturedAt, timeZone);
+    const local = hourOfDay(p.capturedAt, timeZone) + p.capturedAt.getUTCMinutes() / 60;
+    const distance = Math.abs(local - FOLLOWER_ANCHOR_HOUR);
     const prev = byDay.get(key);
-    if (!prev || p.capturedAt.getTime() > prev.t) {
-      byDay.set(key, { t: p.capturedAt.getTime(), followers: p.followers });
+    // Empate (misma distancia): gana la más reciente, como antes.
+    if (
+      !prev ||
+      distance < prev.distance ||
+      (distance === prev.distance && p.capturedAt.getTime() > prev.t)
+    ) {
+      byDay.set(key, { distance, t: p.capturedAt.getTime(), followers: p.followers });
     }
   }
 

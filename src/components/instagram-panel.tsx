@@ -205,8 +205,13 @@ function Overview({
           <InsightCharts videos={videos} />
 
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat tone="dark" label="Mejor día" value={bestDay ? capitalize(bestDay.label) : "—"} />
-            <Stat label="Mejor hora" value={bestHour ? bestHour.label : "—"} />
+            {/* Histórico: ver la nota en tiktok-panel. */}
+            <Stat
+              tone="dark"
+              label="Mejor día (histórico)"
+              value={bestDay ? capitalize(bestDay.label) : "—"}
+            />
+            <Stat label="Mejor hora (histórico)" value={bestHour ? bestHour.label : "—"} />
             <Stat
               label="Vistas promedio"
               value={formatCount(Math.round(summary.avgViews))}

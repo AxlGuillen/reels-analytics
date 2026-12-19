@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { VideoWithMetrics } from "./insights";
 import {
+  bestBucket,
   captionStats,
   postingCadence,
   summarize,
@@ -61,9 +62,48 @@ describe("viewsByDuration", () => {
       row({ durationSeconds: 35, views: 4000 }),
       row({ durationSeconds: null, views: 99_999 }), // IG: sin duración
     ]);
-    expect(buckets[0]).toEqual({ label: "< 20 s", avgViews: 1000, count: 1 });
-    expect(buckets[1]).toEqual({ label: "20–40 s", avgViews: 3000, count: 2 });
+    expect(buckets[0]).toEqual({
+      label: "< 20 s",
+      avgViews: 1000,
+      medianViews: 1000,
+      count: 1,
+    });
+    expect(buckets[1]).toEqual({
+      label: "20–40 s",
+      avgViews: 3000,
+      medianViews: 3000,
+      count: 2,
+    });
     expect(buckets[3].count).toBe(0);
+  });
+});
+
+describe("bestBucket", () => {
+  const bucket = (label: string, views: number[]) => ({
+    label,
+    avgViews: views.length ? views.reduce((a, b) => a + b, 0) / views.length : 0,
+    medianViews: views.length
+      ? [...views].sort((a, b) => a - b)[Math.floor((views.length - 1) / 2)]
+      : 0,
+    count: views.length,
+  });
+
+  test("a single viral no longer wins the bucket", () => {
+    // Esto es el caso real que hacía decir "mejor hora: domingo 1:00": una
+    // franja con un solo video viral le ganaba a otra sólida y repetida.
+    const buckets = [
+      bucket("1:00", [500_000]), // un viral suelto
+      bucket("19:00", [9000, 11_000, 10_000, 12_000]),
+    ];
+    expect(bestBucket(buckets)?.label).toBe("19:00");
+    // Con el promedio de antes habría ganado la 1:00.
+    expect(buckets[0].avgViews).toBeGreaterThan(buckets[1].avgViews);
+  });
+
+  test("falls back to thin buckets instead of returning nothing", () => {
+    const buckets = [bucket("3:00", []), bucket("12:00", [700])];
+    expect(bestBucket(buckets)?.label).toBe("12:00");
+    expect(bestBucket([bucket("3:00", [])])).toBeUndefined();
   });
 });
 

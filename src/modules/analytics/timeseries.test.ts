@@ -7,8 +7,10 @@ import {
   weeklyCohort,
   medianCurve,
   medianViewsAt,
+  medianViewsAtHours,
   toAgePoints,
   viewsAtAge,
+  viewsAtAgeHours,
   type AgePoint,
 } from "./timeseries";
 
@@ -207,5 +209,84 @@ describe("weeklyCohort", () => {
     );
     expect(scope).toBe("all"); // su semana está vacía
     expect(cohort).toHaveLength(all.length);
+  });
+});
+
+describe("viewsAtAgeHours", () => {
+  // Una captura diaria a las 08:00. Video de las 12:00 → fotos a 20 h y 44 h.
+  const noonVideo: AgePoint[] = [
+    { ageDays: 20 / 24, views: 4000 },
+    { ageDays: 44 / 24, views: 7000 },
+  ];
+  // Video de las 19:00 → fotos a 13 h y 37 h. La "misma" edad de 24 h cae en
+  // un punto distinto de cada curva: de ahí que haya que decir el hueco.
+  const eveningVideo: AgePoint[] = [
+    { ageDays: 13 / 24, views: 3000 },
+    { ageDays: 37 / 24, views: 6400 },
+  ];
+
+  test("interpolates and reports the real gap between snapshots", () => {
+    const at = viewsAtAgeHours(noonVideo, 24);
+    expect(at).toEqual({
+      // 4000 + (4/24) * 3000
+      views: 4500,
+      lowerHours: 20,
+      upperHours: 44,
+      spanHours: 24,
+      basis: "interpolated",
+    });
+
+    const other = viewsAtAgeHours(eveningVideo, 24);
+    expect(other?.views).toBe(4558); // 3000 + (11/24) * 3400
+    expect(other?.spanHours).toBe(24);
+  });
+
+  test("a snapshot exactly at the target needs no interpolation", () => {
+    const at = viewsAtAgeHours([{ ageDays: 1, views: 500 }], 24);
+    expect(at).toEqual({
+      views: 500,
+      lowerHours: 24,
+      upperHours: 24,
+      spanHours: 0,
+      basis: "exact",
+    });
+  });
+
+  test("without a bracket it refuses, unless the publication zero is allowed", () => {
+    // Primera foto a las 32 h: no hay nada por debajo de las 24 h.
+    const late: AgePoint[] = [{ ageDays: 32 / 24, views: 1000 }];
+    expect(viewsAtAgeHours(late, 24)).toBeNull();
+
+    const withOrigin = viewsAtAgeHours(late, 24, { useOrigin: true });
+    expect(withOrigin).toEqual({
+      views: 750, // recta desde (0, 0): estimado a la baja, por eso va marcado
+      lowerHours: 0,
+      upperHours: 32,
+      spanHours: 32,
+      basis: "origin",
+    });
+  });
+
+  test("beyond the last snapshot there is nothing to interpolate", () => {
+    expect(viewsAtAgeHours(noonVideo, 168)).toBeNull();
+    expect(viewsAtAgeHours(noonVideo, 168, { useOrigin: true })).toBeNull();
+    expect(viewsAtAgeHours([], 24, { useOrigin: true })).toBeNull();
+  });
+
+  test("medianViewsAtHours reports counted and missing instead of guessing", () => {
+    const group: AgePoint[][] = [
+      noonVideo,
+      eveningVideo,
+      [{ ageDays: 20 / 24, views: 1000 }, { ageDays: 44 / 24, views: 1600 }],
+      [{ ageDays: 20 / 24, views: 2000 }, { ageDays: 44 / 24, views: 2600 }],
+      [{ ageDays: 32 / 24, views: 9999 }], // sin corchete a las 24 h
+    ];
+    const res = medianViewsAtHours(group, 24);
+    expect(res.counted).toBe(4);
+    expect(res.missing).toBe(1);
+    expect(res.median).toBe((2100 + 4500) / 2);
+
+    // Por debajo del mínimo no hay mediana honesta.
+    expect(medianViewsAtHours(group, 24, { minGroup: 5 }).median).toBeNull();
   });
 });

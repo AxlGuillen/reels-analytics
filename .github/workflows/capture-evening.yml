@@ -1,0 +1,68 @@
+# Segunda captura del día (solo TikTok), a las 20:00 CDMX.
+#
+# Por qué una Action y no un cron de Vercel: el plan Hobby permite 2 crons en
+# `vercel.json` y los dos están ocupados (ingesta 08:00 y digest de los lunes).
+# Ese límite es de crons DECLARADOS, no de peticiones entrantes — así que una
+# llamada desde fuera añade la captura sin consumir un slot. Y corre en la nube,
+# no en la máquina del creador: una tarea programada local se cae justo cuando
+# nadie se da cuenta.
+#
+# Solo TikTok: son ~10 llamadas por cuenta y ~10 s, así que no toca el
+# presupuesto de ~155 llamadas/hora de Instagram ni se acerca a los 60 s de
+# `maxDuration`. Con fotos a 08:00 y 20:00, un video de las 12:00 queda medido a
+# 8 h / 20 h / 32 h y uno de las 19:00 a 13 h / 25 h: las "vistas a 24 h" se
+# interpolan con huecos de 12 h en vez de 24 (ver `viewsAtAgeHours`).
+#
+# Configuración (una vez, en Settings del repo):
+#   - Variable  APP_URL      → la URL del deploy, p. ej. https://<app>.vercel.app
+#   - Secret    CRON_SECRET  → el MISMO valor que la env var de Vercel
+#
+# Los schedules de GitHub pueden retrasarse 5-15 min; da igual para dos capturas
+# separadas 12 h.
+name: Captura vespertina (TikTok)
+
+on:
+  schedule:
+    # 02:00 UTC = 20:00 CDMX (UTC-6). GitHub solo acepta UTC.
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+# Si una corrida anterior quedó colgada, no se encima otra captura.
+concurrency:
+  group: capture-evening
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Capturar snapshots de TikTok
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APP_URL:-}" ]; then
+            echo "Falta la variable APP_URL del repo (Settings → Variables)." >&2
+            exit 1
+          fi
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "Falta el secreto CRON_SECRET del repo (Settings → Secrets)." >&2
+            exit 1
+          fi
+          # El secreto viaja en una cabecera leída del entorno: nunca en la URL
+          # (quedaría en los logs de acceso) ni en la línea de comandos.
+          status=$(curl --silent --show-error --fail-with-body \
+            --max-time 120 \
+            --output response.json \
+            --write-out '%{http_code}' \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            "$APP_URL/api/cron/ingest?platform=tiktok") || {
+              echo "La captura falló (HTTP ${status:-sin respuesta}):" >&2
+              cat response.json >&2 || true
+              exit 1
+            }
+          echo "HTTP $status"
+          # El cuerpo solo trae conteos por cuenta, ningún token.
+          cat response.json
