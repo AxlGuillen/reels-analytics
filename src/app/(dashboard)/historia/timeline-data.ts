@@ -287,6 +287,13 @@ export const TIMELINE: Chapter[] = [
         description:
           "Los comentarios de los Reels se guardan cada noche y se pueden buscar desde Claude, contando qué campeones nombra la gente para decidir la próxima guía. Como Meta responde vacío —no con un error— cuando falta el permiso, la captura lo detecta comparando contra el número de comentarios que dice tener cada Reel.",
         sha: "0a34baa",
+      },
+      {
+        date: "2026-12-03",
+        title: "TikTok Studio entra a la base",
+        description:
+          "Las descargas semanales de Studio —vistas oficiales, visitas al perfil, público nuevo contra el que regresa y seguidores activos por hora— se importan con un script que, si no reconoce un archivo, dice qué columnas encontró en vez de adivinar. Con eso apareció por fin la respuesta honesta a \"mejor hora\": cuándo está conectada la audiencia.",
+        sha: "8547c91",
         tag: "Estás aquí",
       },
     ],

@@ -10,12 +10,14 @@ import {
   compareGroups,
   comparePlatforms,
   getActivityTimeline,
+  getAudienceActivity,
   getBreakouts,
   getFollowerAttribution,
   getFollowerReport,
   getGrowthSummary,
   getHashtagStats,
   getScriptStatsBlock,
+  getStudioDaily,
   getTopVideos,
   getVideoStats,
   GROUP_BY,
@@ -314,6 +316,33 @@ const mcpHandler = createMcpHandler(
         },
       },
       async (args) => json(await searchComments(args)),
+    );
+
+    const studioWindow = z.number().int().min(1).max(365).optional();
+    server.registerTool(
+      "get_audience_activity",
+      {
+        ...TOOL_META.get_audience_activity,
+        inputSchema: {
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          sinceDays: studioWindow.describe("Ventana de días importados; default 56"),
+        },
+      },
+      async (args) => json(await getAudienceActivity(args)),
+    );
+
+    server.registerTool(
+      "get_studio_daily",
+      {
+        ...TOOL_META.get_studio_daily,
+        inputSchema: {
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          sinceDays: studioWindow.describe("Ventana en días; default 28"),
+        },
+      },
+      async (args) => json(await getStudioDaily(args)),
     );
   },
   {},

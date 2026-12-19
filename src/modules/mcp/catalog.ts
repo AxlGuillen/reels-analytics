@@ -92,6 +92,18 @@ export const MCP_TOOLS = [
     description:
       "Busca en los comentarios de los Reels de Instagram (TikTok no los da por API): filtro por texto (query), cuenta, video o ventana, y conteo de menciones por término (terms) — p. ej. la lista de campeones para ver cuáles pide la audiencia. Ignora mayúsculas, acentos y apóstrofes.",
   },
+  {
+    name: "get_audience_activity",
+    title: "Cuándo está conectada tu audiencia",
+    description:
+      "Seguidores activos por hora (entre semana, fin de semana y en general) y la hora pico de cada cuenta, desde el FollowerActivity importado de TikTok Studio. Es la actividad real de la audiencia, no el rendimiento histórico de lo publicado.",
+  },
+  {
+    name: "get_studio_daily",
+    title: "Datos diarios de TikTok Studio",
+    description:
+      "Por cuenta y día, lo que solo da TikTok Studio (vistas oficiales, visitas al perfil, público nuevo vs. que regresa, seguidores ganados) junto a las vistas que estima Reels Analytics, con la proporción entre ambos y seguidores por 1.000 vistas.",
+  },
 ] as const satisfies readonly McpToolInfo[];
 
 export type McpToolName = (typeof MCP_TOOLS)[number]["name"];

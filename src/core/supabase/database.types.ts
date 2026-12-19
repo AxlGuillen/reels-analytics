@@ -257,6 +257,141 @@ export type Database = {
         }
         Relationships: []
       }
+      ra_studio_daily: {
+        Row: {
+          account_id: string
+          comments: number | null
+          day: string
+          followers: number | null
+          followers_gained: number | null
+          imported_at: string
+          likes: number | null
+          new_viewers: number | null
+          profile_views: number | null
+          returning_viewers: number | null
+          shares: number | null
+          source_file: string | null
+          total_viewers: number | null
+          updated_at: string
+          views: number | null
+        }
+        Insert: {
+          account_id: string
+          comments?: number | null
+          day: string
+          followers?: number | null
+          followers_gained?: number | null
+          imported_at?: string
+          likes?: number | null
+          new_viewers?: number | null
+          profile_views?: number | null
+          returning_viewers?: number | null
+          shares?: number | null
+          source_file?: string | null
+          total_viewers?: number | null
+          updated_at?: string
+          views?: number | null
+        }
+        Update: {
+          account_id?: string
+          comments?: number | null
+          day?: string
+          followers?: number | null
+          followers_gained?: number | null
+          imported_at?: string
+          likes?: number | null
+          new_viewers?: number | null
+          profile_views?: number | null
+          returning_viewers?: number | null
+          shares?: number | null
+          source_file?: string | null
+          total_viewers?: number | null
+          updated_at?: string
+          views?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_studio_daily_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "ra_social_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ra_studio_demographics: {
+        Row: {
+          account_id: string
+          captured_on: string
+          dimension: string
+          imported_at: string
+          label: string
+          share: number
+          source_file: string | null
+        }
+        Insert: {
+          account_id: string
+          captured_on: string
+          dimension: string
+          imported_at?: string
+          label: string
+          share: number
+          source_file?: string | null
+        }
+        Update: {
+          account_id?: string
+          captured_on?: string
+          dimension?: string
+          imported_at?: string
+          label?: string
+          share?: number
+          source_file?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_studio_demographics_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "ra_social_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ra_studio_follower_activity: {
+        Row: {
+          account_id: string
+          active_followers: number
+          day: string
+          hour: number
+          imported_at: string
+          source_file: string | null
+        }
+        Insert: {
+          account_id: string
+          active_followers: number
+          day: string
+          hour: number
+          imported_at?: string
+          source_file?: string | null
+        }
+        Update: {
+          account_id?: string
+          active_followers?: number
+          day?: string
+          hour?: number
+          imported_at?: string
+          source_file?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_studio_follower_activity_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "ra_social_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ra_video_comments: {
         Row: {
           commented_at: string
