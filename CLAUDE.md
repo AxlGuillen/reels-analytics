@@ -515,6 +515,42 @@ Navegar semanas/meses o el filtro de mes de `/growth` solo recorta lo cacheado. 
 - En `next dev`, un request con `Cache-Control: no-cache` (p. ej. `fetch(..., {cache:
   "no-store"})` o recarga forzada) se salta el caché: no confundirlo con un caché roto.
 
+**Metadatos editoriales del vault (`ra_video_meta`, dic 2026):** la plataforma solo devuelve
+caption, fecha y métricas; **con qué voz se narró un video, a qué experimento pertenece y qué
+formato es vive en la ficha del vault de Obsidian**. `scripts/import-vault.ts` (local, bun) lee
+`videos/AAAA-MM/*.md` con `tipo: video`, las empareja con los videos ya ingeridos y lo guarda.
+Guía completa en `docs/importar-vault.md`.
+- **Tabla aparte, no columnas en `ra_videos`**: `ra_videos` guarda lo que devuelve la API
+  (crudo, reimportable); esto es trabajo editorial que un re-ingest pisaría. Una ficha
+  cross-posteada produce DOS filas (TikTok e IG son dos videos con la misma ficha), por eso la
+  llave es el video y `ficha_path` se repite.
+- **La ingesta NUNCA escribe esta tabla.** Solo el script.
+- **El emparejado es puro y testeado** (`modules/vault/match.ts`), en cascada: id exacto de
+  `stats.<plataforma>.id` → `url` → `reels_id` escrito por una corrida previa → similitud
+  (Dice sobre palabras y bigramas) entre los videos de ESA cuenta publicados en ±3 días, con un
+  castigo del 8 % por día de distancia. El castigo existe por la serie diaria del SoloQ: sus
+  captions reescriben el título, así que días vecinos puntúan casi igual y la fecha es lo único
+  que los separa (bajó los ambiguos de 4 a 1). Si el mejor no le saca un 10 % al segundo, se
+  marca **ambiguo y no se escribe**: adivinar contamina un experimento sin que se note. Un id
+  exacto siempre gana a una similitud, aunque la similitud sea 1.
+- **Dry-run por defecto**; `--write` toca la base; `--write-back` es la ÚNICA escritura fuera
+  del repo (escribe `reels_id` en las fichas emparejadas por similitud) y va en un flag aparte.
+- **El parser de frontmatter** (`modules/vault/frontmatter.ts`) es un subconjunto chico de YAML
+  escrito a mano, puro y testeado. Dos trampas que ya están cubiertas: una fecha `2026-11-01`
+  NO es un número, y un id de TikTok son 19 dígitos — como `Number` se redondea y deja de
+  emparejar (por eso solo se convierten números de ≤15 dígitos). Una línea que no se entiende
+  se ignora en vez de abortar un import de cientos de fichas.
+- **MCP**: `compare_groups` gana las dimensiones `formato`, `voz` y `experimento`; los videos
+  sin ficha caen en `"(sin ficha)"` en vez de desaparecer, para ver cuánto catálogo queda
+  fuera. `search_videos` y `get_top_videos` ganan esos tres como filtros (filtrar por un campo
+  de la ficha EXCLUYE lo que no tiene ficha: no se puede afirmar la voz de un video sin ficha),
+  y `videoSummary` trae un bloque `meta` con `matchedBy` y `confidence` a la vista.
+- **Categoría nueva = editar el vault, no el código.** Para aislar "guías" se cambia `formato:`
+  en las fichas y se reimporta: aparece sola en `compare_groups` y en los filtros. Por eso NO
+  se añadió un tipo `guias` a `content-type.ts`: las guías no comparten hashtag (`#builds` se
+  usó 2 de 7 veces y se abandonó), así que habría exigido un mapa de ids hardcodeado que crece
+  con cada guía nueva. `classifyContentType` sigue igual, como respaldo de los videos sin ficha.
+
 **Vistas a N HORAS y la segunda captura del día (dic 2026):** `viewsAtAgeHours`
 (`modules/analytics/timeseries.ts`, puro y testeado) estima las vistas a una edad en **horas**
 interpolando entre snapshots reales y **reporta cuánto interpoló**: `spanHours` (horas de verdad

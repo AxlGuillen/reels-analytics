@@ -45,6 +45,7 @@ import {
   WEEK_HOURS,
   type AgePoint,
 } from "@/modules/analytics/timeseries";
+import { metaKey, readVideoMeta, type VideoMeta } from "@/modules/vault/read";
 
 /**
  * Lógica de las tools del servidor MCP (/api/mcp). Otro consumidor más de
@@ -86,8 +87,15 @@ async function scopeFor(params: {
   );
 }
 
-function videoSummary(row: VideoWithMetrics, handles?: Handles) {
+function videoSummary(
+  row: VideoWithMetrics,
+  handles?: Handles,
+  meta?: ReadonlyMap<string, VideoMeta>,
+) {
   const type = classifyContentType(row.video.hashtags);
+  // La ficha del vault: lo que la plataforma no sabe (voz, experimento,
+  // formato). `null` = ese video no tiene ficha emparejada todavía.
+  const ficha = meta?.get(metaKey(row.video.platform, row.video.externalId));
   return {
     platform: row.video.platform,
     account: row.video.accountId ? (handles?.get(row.video.accountId) ?? null) : null,
@@ -107,26 +115,75 @@ function videoSummary(row: VideoWithMetrics, handles?: Handles) {
       engagementRate: Number(engagementRate(row.metrics).toFixed(4)),
       capturedAt: row.metrics.capturedAt.toISOString(),
     },
+    meta: ficha
+      ? {
+          formato: ficha.formato,
+          voz: ficha.voz,
+          experimento: ficha.experimento,
+          cuentaFicha: ficha.cuenta,
+          tituloFicha: ficha.titulo,
+          fichaPath: ficha.fichaPath,
+          // Un emparejado por similitud puede estar mal: se dice, no se esconde.
+          matchedBy: ficha.matchedBy,
+          confidence: ficha.confidence,
+        }
+      : null,
   };
 }
 
+/** Filtros que salen de la ficha del vault. */
+export interface MetaFilters {
+  formato?: string;
+  voz?: string;
+  experimento?: string;
+}
+
+/** ¿El video pasa los filtros del vault? Sin filtros, siempre sí. */
+function matchesMeta(
+  row: VideoWithMetrics,
+  meta: ReadonlyMap<string, VideoMeta>,
+  filters: MetaFilters,
+): boolean {
+  const { formato, voz, experimento } = filters;
+  if (!formato && !voz && !experimento) return true;
+  const ficha = meta.get(metaKey(row.video.platform, row.video.externalId));
+  // Filtrar por un campo de la ficha excluye lo que no tiene ficha: no se
+  // puede afirmar que un video sin ficha sea de la voz que se pidió.
+  if (!ficha) return false;
+  const eq = (a: string | null, b?: string) =>
+    b === undefined || (a ?? "").toLowerCase() === b.trim().toLowerCase();
+  return (
+    eq(ficha.formato, formato) && eq(ficha.voz, voz) && eq(ficha.experimento, experimento)
+  );
+}
+
 /** Busca videos por texto del caption (case-insensitive). */
-export async function searchVideos(params: {
-  query: string;
-  platform?: Platform;
-  account?: string;
-  limit?: number;
-}) {
-  const [{ videos }, handles] = await Promise.all([
+export async function searchVideos(
+  params: {
+    query: string;
+    platform?: Platform;
+    account?: string;
+    limit?: number;
+  } & MetaFilters,
+) {
+  const [{ videos }, handles, meta] = await Promise.all([
     readGrowth(await scopeFor(params)),
     accountHandles(),
+    readVideoMeta(),
   ]);
   const needle = params.query.toLowerCase();
   const matches = videos
-    .filter((r) => (r.video.caption ?? "").toLowerCase().includes(needle))
+    .filter(
+      (r) =>
+        (r.video.caption ?? "").toLowerCase().includes(needle) &&
+        matchesMeta(r, meta, params),
+    )
     .sort((a, b) => b.video.publishedAt.getTime() - a.video.publishedAt.getTime())
     .slice(0, params.limit ?? 10);
-  return { total: matches.length, videos: matches.map((r) => videoSummary(r, handles)) };
+  return {
+    total: matches.length,
+    videos: matches.map((r) => videoSummary(r, handles, meta)),
+  };
 }
 
 /** Métricas completas de un video: actuales + normalizadas por edad + benchmark. */
@@ -136,9 +193,10 @@ export async function getVideoStats(params: {
   ageDays?: number;
 }) {
   const ageDays = params.ageDays ?? 30;
-  const [{ videos }, handles] = await Promise.all([
+  const [{ videos }, handles, meta] = await Promise.all([
     readGrowth({ platform: params.platform, account: "all" }),
     accountHandles(),
+    readVideoMeta(),
   ]);
   const row = videos.find((r) => r.video.externalId === params.externalId);
   if (!row) {
@@ -157,7 +215,7 @@ export async function getVideoStats(params: {
   );
 
   return {
-    ...videoSummary(row, handles),
+    ...videoSummary(row, handles, meta),
     ageAnalysis: {
       requestedAgeDays: ageDays,
       viewsAtAge: viewsAtAge(agePoints, ageDays),
@@ -195,17 +253,20 @@ export async function getVideoStats(params: {
 }
 
 /** Ranking de videos, filtrable por tipo de contenido y ventana de publicación. */
-export async function getTopVideos(params: {
-  contentType?: ContentTypeKey;
-  platform?: Platform;
-  account?: string;
-  publishedWithinDays?: number;
-  orderBy?: "views" | "engagement";
-  limit?: number;
-}) {
-  const [{ videos }, handles] = await Promise.all([
+export async function getTopVideos(
+  params: {
+    contentType?: ContentTypeKey;
+    platform?: Platform;
+    account?: string;
+    publishedWithinDays?: number;
+    orderBy?: "views" | "engagement";
+    limit?: number;
+  } & MetaFilters,
+) {
+  const [{ videos }, handles, meta] = await Promise.all([
     readGrowth(await scopeFor(params)),
     accountHandles(),
+    readVideoMeta(),
   ]);
   const cutoff = params.publishedWithinDays
     ? Date.now() - params.publishedWithinDays * 86_400_000
@@ -219,7 +280,7 @@ export async function getTopVideos(params: {
     ) {
       return false;
     }
-    return true;
+    return matchesMeta(r, meta, params);
   });
 
   const sorted = [...filtered].sort((a, b) =>
@@ -230,7 +291,9 @@ export async function getTopVideos(params: {
 
   return {
     total: filtered.length,
-    videos: sorted.slice(0, params.limit ?? 10).map((r) => videoSummary(r, handles)),
+    videos: sorted
+      .slice(0, params.limit ?? 10)
+      .map((r) => videoSummary(r, handles, meta)),
   };
 }
 
@@ -642,14 +705,27 @@ export async function getGrowthSummary(
 
 // ------------------------------------------------------ compare_groups
 
-/** Dimensiones por las que se pueden comparar grupos de videos. */
+/**
+ * Dimensiones por las que se pueden comparar grupos de videos.
+ *
+ * Las tres últimas salen de la **ficha del vault** (`ra_video_meta`), no de la
+ * plataforma: son lo que el creador decidió antes de publicar y la API no
+ * conoce. Un video sin ficha emparejada cae en el grupo "(sin ficha)" en vez de
+ * desaparecer, para que se vea cuánto catálogo queda fuera del análisis.
+ */
 export const GROUP_BY = [
   "publishHour",
   "weekday",
   "contentType",
   "account",
+  "formato",
+  "voz",
+  "experimento",
 ] as const;
 export type GroupBy = (typeof GROUP_BY)[number];
+
+/** Etiqueta de los videos que aún no tienen ficha del vault emparejada. */
+const NO_FICHA = "(sin ficha)";
 
 /** Ventana de publicación por defecto (días) para comparar grupos. */
 const GROUPS_DEFAULT_DAYS = 60;
@@ -692,33 +768,39 @@ const round4 = (n: number | null) => (n === null ? null : Number(n.toFixed(4)));
  * Cada grupo reporta `counted` y `missing` en vez de rellenar los huecos, y
  * `median: null` cuando no junta `minGroup` videos con dato.
  */
-export async function compareGroups(params: {
-  groupBy: GroupBy;
-  platform?: Platform;
-  account?: string;
-  sinceDays?: number;
-  minGroup?: number;
-  useOrigin?: boolean;
-}) {
+export async function compareGroups(
+  params: {
+    groupBy: GroupBy;
+    platform?: Platform;
+    account?: string;
+    sinceDays?: number;
+    minGroup?: number;
+    useOrigin?: boolean;
+  } & MetaFilters,
+) {
   const sinceDays = params.sinceDays ?? GROUPS_DEFAULT_DAYS;
   const minGroup = params.minGroup ?? MIN_COHORT;
   const useOrigin = params.useOrigin ?? false;
 
   const scope = await scopeFor(params);
-  const [{ videos }, series, handles] = await Promise.all([
+  const [{ videos }, series, handles, meta] = await Promise.all([
     readGrowth(scope),
     readVideoSeries(scope),
     accountHandles(),
+    readVideoMeta(),
   ]);
 
   const cutoff = Date.now() - sinceDays * 86_400_000;
-  const rows = videos.filter((r) => r.video.publishedAt.getTime() >= cutoff);
+  const rows = videos.filter(
+    (r) => r.video.publishedAt.getTime() >= cutoff && matchesMeta(r, meta, params),
+  );
   const pointsOf = new Map<string, AgePoint[]>(
     series.map((s) => [`${s.platform}:${s.externalId}`, s.points]),
   );
 
   const labelFor = (row: VideoWithMetrics): string => {
     const at = row.video.publishedAt;
+    const ficha = meta.get(metaKey(row.video.platform, row.video.externalId));
     switch (params.groupBy) {
       case "publishHour":
         return `${String(hourOfDay(at, CREATOR_TIMEZONE)).padStart(2, "0")}:00`;
@@ -730,6 +812,12 @@ export async function compareGroups(params: {
         return row.video.accountId
           ? `@${handles.get(row.video.accountId) ?? row.video.accountId}`
           : row.video.platform;
+      case "formato":
+        return ficha?.formato ?? NO_FICHA;
+      case "voz":
+        return ficha?.voz ?? NO_FICHA;
+      case "experimento":
+        return ficha?.experimento ?? NO_FICHA;
     }
   };
 
@@ -818,7 +906,7 @@ export async function compareGroups(params: {
     timeZone: CREATOR_TIMEZONE,
     videosConsidered: rows.length,
     perAccount,
-    note: "Con varias cuentas en el alcance (sin account), cada grupo es cuenta · valor: comparar franjas o formatos mezclando una cuenta de miles de vistas con una de decenas mide la mezcla, no la franja. Medianas, no promedios (un viral arrastra cualquier promedio en grupos chicos). viewsAt24h / viewsAt7d se interpolan entre snapshots reales: el cron captura 1-2 veces al día, así que son estimados — counted/missing dicen cuántos videos aportaron. median: null = el grupo no junta minGroup videos con dato. savedPer1kViews solo existe donde la plataforma expone guardados (TikTok a veces no). Ordenado por viewsAt24h desc.",
+    note: "Con varias cuentas en el alcance (sin account), cada grupo es cuenta · valor: comparar franjas o formatos mezclando una cuenta de miles de vistas con una de decenas mide la mezcla, no la franja. Las dimensiones formato / voz / experimento salen de la ficha del vault (ra_video_meta), no de la plataforma; los videos sin ficha caen en \"(sin ficha)\". Medianas, no promedios (un viral arrastra cualquier promedio en grupos chicos). viewsAt24h / viewsAt7d se interpolan entre snapshots reales: el cron captura 1-2 veces al día, así que son estimados — counted/missing dicen cuántos videos aportaron. median: null = el grupo no junta minGroup videos con dato. savedPer1kViews solo existe donde la plataforma expone guardados (TikTok a veces no). Ordenado por cuenta y luego por viewsAt24h desc.",
     groups,
   };
 }
