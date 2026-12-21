@@ -1,6 +1,7 @@
 import type { Video, VideoMetrics } from "@/core/domain";
 import type { AccountSeries, GrowthData } from "./history";
-import type { MonthGained, VideoWithMetrics } from "./insights";
+import type { VideoWithMetrics } from "./insights";
+import type { MonthGained } from "./timeline";
 
 /**
  * Forma serializable de lo que guarda el caché de analítica (`cached.ts`), y
@@ -54,12 +55,21 @@ export function mergeGrowth(parts: GrowthData[]): GrowthData {
   };
 }
 
-/** Suma por mes las ganancias de varias plataformas (orden cronológico). */
+/** Suma por mes las ganancias de varias cuentas (orden cronológico). */
 export function mergeMonthGained(parts: MonthGained[][]): MonthGained[] {
   const byMonth = new Map<string, MonthGained>();
   for (const m of parts.flat()) {
     const prev = byMonth.get(m.month);
-    byMonth.set(m.month, prev ? { ...prev, gained: prev.gained + m.gained } : { ...m });
+    byMonth.set(
+      m.month,
+      prev
+        ? {
+            ...prev,
+            gained: prev.gained + m.gained,
+            estimated: prev.estimated + m.estimated,
+          }
+        : { ...m },
+    );
   }
   return [...byMonth.values()].sort((a, b) => (a.month < b.month ? -1 : 1));
 }

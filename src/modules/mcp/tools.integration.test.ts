@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, mock, test } from "bun:test";
 
 /**
- * Pruebas de integración de las 9 tools del MCP contra la BD REAL.
+ * Pruebas de integración de las tools del MCP contra la BD REAL.
  *
  * Por qué contra datos reales: el fallo que motivó este archivo no era de
  * lógica sino de FORMA de la consulta — un filtro `.in()` con el catálogo
@@ -196,6 +196,184 @@ describe.skipIf(!hasCreds)("MCP tools contra datos reales", () => {
       const block = await tools.getScriptStatsBlock({ query: needle });
       expect(block).not.toContain("No encontré");
       expect(block.length).toBeGreaterThan(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "compare_groups agrupa por hora y no se inventa medianas",
+    async () => {
+      const res = await tools.compareGroups({
+        groupBy: "publishHour",
+        platform: "tiktok",
+        sinceDays: 60,
+      });
+      expect(res.groups.length).toBeGreaterThan(0);
+      // TikTok tiene varias cuentas: sin `account`, cada franja va por cuenta
+      // (mezclarlas mediría qué cuenta publicó a esa hora, no la hora).
+      expect(res.perAccount).toBe(true);
+      for (const g of res.groups) expect(g.account).toMatch(/^@/);
+      for (const g of res.groups) {
+        // El reparto tiene que cuadrar: cada video del grupo o aportó dato a
+        // las 24 h o está contado como faltante.
+        expect(g.viewsAt24h.counted + g.viewsAt24h.missing).toBe(g.videos);
+        // Una mediana solo existe si junta el mínimo de videos con dato.
+        if (g.viewsAt24h.median !== null) {
+          expect(g.viewsAt24h.counted).toBeGreaterThanOrEqual(res.minGroup);
+        }
+      }
+      // Ordenado por vistas a 24 h desc, con los grupos sin mediana al final.
+      // Dentro de cada cuenta (las cuentas no se comparan entre sí).
+      for (const account of new Set(res.groups.map((g) => g.account))) {
+        const medians = res.groups
+          .filter((g) => g.account === account)
+          .map((g) => g.viewsAt24h.median);
+        const withValue = medians.filter((m): m is number => m !== null);
+        expect(withValue).toEqual([...withValue].sort((a, b) => b - a));
+        expect(
+          medians.indexOf(null) === -1 || medians.indexOf(null) >= withValue.length,
+        ).toBe(true);
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "compare_groups por cuenta cubre todas las cuentas con videos recientes",
+    async () => {
+      const res = await tools.compareGroups({ groupBy: "account", sinceDays: 90 });
+      expect(res.groups.length).toBeGreaterThan(0);
+      const total = res.groups.reduce((sum, g) => sum + g.videos, 0);
+      expect(total).toBe(res.videosConsidered);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "compare_groups por voz usa la ficha del vault y no pierde videos",
+    async () => {
+      const res = await tools.compareGroups({ groupBy: "voz", sinceDays: 120 });
+      expect(res.groups.length).toBeGreaterThan(0);
+      // Los videos sin ficha caen en su propio grupo, no desaparecen.
+      expect(res.groups.reduce((sum, g) => sum + g.videos, 0)).toBe(
+        res.videosConsidered,
+      );
+      // La voz del vault es una de estas dos (o el grupo de los sin ficha).
+      // Con varias cuentas, el grupo es "@cuenta · voz".
+      for (const g of res.groups) {
+        const voz = g.account ? g.group.slice(`${g.account} · `.length) : g.group;
+        expect(["tts-dui", "axl", "(sin ficha)"]).toContain(voz);
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "los filtros del vault acotan de verdad y traen la ficha",
+    async () => {
+      const all = await tools.getTopVideos({ limit: 50, publishedWithinDays: 120 });
+      const soloVoz = await tools.getTopVideos({
+        limit: 50,
+        publishedWithinDays: 120,
+        voz: "tts-dui",
+      });
+      expect(soloVoz.total).toBeGreaterThan(0);
+      expect(soloVoz.total).toBeLessThan(all.total);
+      // Filtrar por un campo de la ficha implica tener ficha.
+      for (const v of soloVoz.videos) {
+        expect(v.meta?.voz).toBe("tts-dui");
+      }
+
+      // Un valor que no existe devuelve vacío, no todo el catálogo.
+      const inventado = await tools.getTopVideos({
+        limit: 10,
+        voz: "no-existe-esta-voz",
+      });
+      expect(inventado.total).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "get_video_stats trae la ficha del video cuando está emparejada",
+    async () => {
+      const top = await tools.getTopVideos({
+        limit: 1,
+        platform: "tiktok",
+        account: "@axelsine13",
+        voz: "tts-dui",
+      });
+      const first = top.videos[0];
+      expect(first).toBeDefined();
+      const stats = await tools.getVideoStats({
+        platform: "tiktok",
+        externalId: first!.externalId,
+      });
+      expect("meta" in stats && stats.meta?.voz).toBe("tts-dui");
+      expect("meta" in stats && stats.meta?.fichaPath).toContain("videos/");
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "get_follower_report: una fila por cuenta, semanas con dato y proyección honesta",
+    async () => {
+      const res = await tools.getFollowerReport({ platform: "tiktok", account: "@axelsine13" });
+      expect(res.accounts).toHaveLength(1);
+      const acc = res.accounts[0]!;
+      expect(acc.current).toBeGreaterThan(0);
+      expect(acc.weeks.length).toBeGreaterThan(0);
+      // Una semana completa con lecturas tiene dato de seguidores y de vistas.
+      const full = acc.weeks.at(-2)!;
+      expect(full.followersGained).not.toBeNull();
+      expect(full.viewsGained).toBeGreaterThan(0);
+      for (const p of acc.projections) {
+        if (p.projection && p.projection.weeklyPace <= 0) expect(p.projection.eta).toBeNull();
+      }
+      const all = await tools.getFollowerReport();
+      expect(all.accounts.length).toBeGreaterThan(1);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "get_follower_attribution: videos recientes con su cuenta y su ventana",
+    async () => {
+      const res = await tools.getFollowerAttribution({ sinceDays: 30 });
+      expect(res.videosInWindow).toBeGreaterThan(0);
+      expect(res.videos.length).toBeGreaterThan(0);
+      expect(res.videos[0]!.account).not.toBeNull();
+      expect(typeof res.videos[0]!.followersGained).toBe("number");
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "search_comments responde aunque aún no haya comentarios (y dice por qué)",
+    async () => {
+      const res = await tools.searchComments({ terms: ["Jhin", "Kai'Sa"], sinceDays: 30 });
+      expect(res.mentions).toHaveLength(2);
+      if (res.totals.comments === 0) {
+        expect(res.note).toContain("instagram_business_manage_comments");
+      } else {
+        expect(res.comments[0]!.video.account).not.toBeNull();
+      }
+      await expect(tools.searchComments({ account: "@nadie" })).rejects.toThrow("no encontrada");
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "get_audience_activity y get_studio_daily responden por cuenta aunque no haya importaciones",
+    async () => {
+      const activity = await tools.getAudienceActivity({ account: "@axelsine13", platform: "tiktok" });
+      expect(activity.accounts).toHaveLength(1);
+      expect(activity.accounts[0]!.hours).toHaveLength(24);
+      const daily = await tools.getStudioDaily({ account: "@axelsine13", platform: "tiktok", sinceDays: 14 });
+      expect(daily.accounts).toHaveLength(1);
+      const acc = daily.accounts[0]!;
+      expect(acc.studioDays).toBe(acc.days.length);
+      if (acc.studioDays === 0) expect(acc.totals).toBeNull();
     },
     TIMEOUT,
   );

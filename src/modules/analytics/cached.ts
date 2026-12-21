@@ -16,7 +16,7 @@ import {
   type GrowthData,
   type ReadGrowthOptions,
 } from "./history";
-import { gainedByMonth, type MonthGained } from "./insights";
+import { gainedByMonth, type MonthGained } from "./timeline";
 import { DEFAULT_AGE_DAYS, viewsAtAge } from "./timeseries";
 
 /**

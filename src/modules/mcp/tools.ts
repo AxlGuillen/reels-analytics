@@ -5,8 +5,17 @@ import {
   contentTypeLabel,
   type ContentTypeKey,
 } from "@/core/lib/content-type";
-import { dayKey, monthKey } from "@/core/lib/datetime";
-import { followerDeltasByDay } from "@/modules/analytics/attribution";
+import { dayKey, hourOfDay, monthKey, weekday, weekKey } from "@/core/lib/datetime";
+import {
+  attributeFollowers,
+  dailyFollowerDeltas,
+  followerDeltasByDay,
+  type FollowerDelta,
+} from "@/modules/analytics/attribution";
+import {
+  DEFAULT_FOLLOWER_GOAL,
+  followerReport,
+} from "@/modules/analytics/follower-report";
 import {
   readBreakoutDetails,
   readVideoBenchmark,
@@ -15,6 +24,7 @@ import {
   readGrowth,
   readSnapshotSeries,
   readVideoHistory,
+  readVideoSeries,
   resolveAccounts,
   type ReadGrowthOptions,
 } from "@/modules/analytics/history";
@@ -22,18 +32,33 @@ import {
   bestBucket,
   CREATOR_TIMEZONE,
   engagementRate,
-  gainedByMonth,
   summarize,
   viewsByHour,
   viewsByWeekday,
   type VideoWithMetrics,
 } from "@/modules/analytics/insights";
-import { buildTimeline, type Granularity } from "@/modules/analytics/timeline";
 import {
+  buildTimeline,
+  gainedByMonth,
+  type Granularity,
+} from "@/modules/analytics/timeline";
+import {
+  EARLY_HOURS,
   initialVelocity,
+  median,
+  medianViewsAtHours,
+  MIN_COHORT,
   toAgePoints,
   viewsAtAge,
+  viewsAtAgeHours,
+  WEEK_HOURS,
+  type AgePoint,
 } from "@/modules/analytics/timeseries";
+import { readComments } from "@/modules/comments/read";
+import { countMentions, mentions, normalizeText } from "@/modules/comments/text";
+import { audienceByHour } from "@/modules/studio/activity";
+import { readFollowerActivity, readStudioDaily } from "@/modules/studio/read";
+import { metaKey, readVideoMeta, type VideoMeta } from "@/modules/vault/read";
 
 /**
  * Lógica de las tools del servidor MCP (/api/mcp). Otro consumidor más de
@@ -75,8 +100,15 @@ async function scopeFor(params: {
   );
 }
 
-function videoSummary(row: VideoWithMetrics, handles?: Handles) {
+function videoSummary(
+  row: VideoWithMetrics,
+  handles?: Handles,
+  meta?: ReadonlyMap<string, VideoMeta>,
+) {
   const type = classifyContentType(row.video.hashtags);
+  // La ficha del vault: lo que la plataforma no sabe (voz, experimento,
+  // formato). `null` = ese video no tiene ficha emparejada todavía.
+  const ficha = meta?.get(metaKey(row.video.platform, row.video.externalId));
   return {
     platform: row.video.platform,
     account: row.video.accountId ? (handles?.get(row.video.accountId) ?? null) : null,
@@ -96,26 +128,75 @@ function videoSummary(row: VideoWithMetrics, handles?: Handles) {
       engagementRate: Number(engagementRate(row.metrics).toFixed(4)),
       capturedAt: row.metrics.capturedAt.toISOString(),
     },
+    meta: ficha
+      ? {
+          formato: ficha.formato,
+          voz: ficha.voz,
+          experimento: ficha.experimento,
+          cuentaFicha: ficha.cuenta,
+          tituloFicha: ficha.titulo,
+          fichaPath: ficha.fichaPath,
+          // Un emparejado por similitud puede estar mal: se dice, no se esconde.
+          matchedBy: ficha.matchedBy,
+          confidence: ficha.confidence,
+        }
+      : null,
   };
 }
 
+/** Filtros que salen de la ficha del vault. */
+export interface MetaFilters {
+  formato?: string;
+  voz?: string;
+  experimento?: string;
+}
+
+/** ¿El video pasa los filtros del vault? Sin filtros, siempre sí. */
+function matchesMeta(
+  row: VideoWithMetrics,
+  meta: ReadonlyMap<string, VideoMeta>,
+  filters: MetaFilters,
+): boolean {
+  const { formato, voz, experimento } = filters;
+  if (!formato && !voz && !experimento) return true;
+  const ficha = meta.get(metaKey(row.video.platform, row.video.externalId));
+  // Filtrar por un campo de la ficha excluye lo que no tiene ficha: no se
+  // puede afirmar que un video sin ficha sea de la voz que se pidió.
+  if (!ficha) return false;
+  const eq = (a: string | null, b?: string) =>
+    b === undefined || (a ?? "").toLowerCase() === b.trim().toLowerCase();
+  return (
+    eq(ficha.formato, formato) && eq(ficha.voz, voz) && eq(ficha.experimento, experimento)
+  );
+}
+
 /** Busca videos por texto del caption (case-insensitive). */
-export async function searchVideos(params: {
-  query: string;
-  platform?: Platform;
-  account?: string;
-  limit?: number;
-}) {
-  const [{ videos }, handles] = await Promise.all([
+export async function searchVideos(
+  params: {
+    query: string;
+    platform?: Platform;
+    account?: string;
+    limit?: number;
+  } & MetaFilters,
+) {
+  const [{ videos }, handles, meta] = await Promise.all([
     readGrowth(await scopeFor(params)),
     accountHandles(),
+    readVideoMeta(),
   ]);
   const needle = params.query.toLowerCase();
   const matches = videos
-    .filter((r) => (r.video.caption ?? "").toLowerCase().includes(needle))
+    .filter(
+      (r) =>
+        (r.video.caption ?? "").toLowerCase().includes(needle) &&
+        matchesMeta(r, meta, params),
+    )
     .sort((a, b) => b.video.publishedAt.getTime() - a.video.publishedAt.getTime())
     .slice(0, params.limit ?? 10);
-  return { total: matches.length, videos: matches.map((r) => videoSummary(r, handles)) };
+  return {
+    total: matches.length,
+    videos: matches.map((r) => videoSummary(r, handles, meta)),
+  };
 }
 
 /** Métricas completas de un video: actuales + normalizadas por edad + benchmark. */
@@ -125,9 +206,10 @@ export async function getVideoStats(params: {
   ageDays?: number;
 }) {
   const ageDays = params.ageDays ?? 30;
-  const [{ videos }, handles] = await Promise.all([
+  const [{ videos }, handles, meta] = await Promise.all([
     readGrowth({ platform: params.platform, account: "all" }),
     accountHandles(),
+    readVideoMeta(),
   ]);
   const row = videos.find((r) => r.video.externalId === params.externalId);
   if (!row) {
@@ -146,14 +228,21 @@ export async function getVideoStats(params: {
   );
 
   return {
-    ...videoSummary(row, handles),
+    ...videoSummary(row, handles, meta),
     ageAnalysis: {
       requestedAgeDays: ageDays,
       viewsAtAge: viewsAtAge(agePoints, ageDays),
       initialVelocityPerDay: initialVelocity(agePoints),
       snapshotCount: history.length,
-      note: "viewsAtAge es null si el video es más joven que ageDays o si no se capturó su ventana temprana.",
+      // En HORAS y con el hueco a la vista: el cron captura 1-2 veces al día,
+      // así que la primera foto de un video de las 12:00 llega ~20 h después y
+      // la de uno de las 19:00 ~13 h. "Vistas al día 1" no es la misma edad
+      // para los dos, y sin `spanHours` no se sabe cuánto se interpoló.
+      viewsAt24h: viewsAtAgeHours(agePoints, EARLY_HOURS),
+      viewsAt7d: viewsAtAgeHours(agePoints, WEEK_HOURS),
+      note: "viewsAtAge es null si el video es más joven que ageDays o si no se capturó su ventana temprana. viewsAt24h / viewsAt7d: views = estimado interpolado; spanHours = horas reales entre los dos snapshots usados (más chico, más confiable); basis = exact | interpolated | origin. null = esa edad no está acotada por snapshots.",
     },
+    retention: retentionOf(history),
     benchmark: benchmark
       ? {
           multiple: Number(benchmark.result.multiple.toFixed(2)),
@@ -173,22 +262,44 @@ export async function getVideoStats(params: {
       comments: p.comments,
       shares: p.shares,
       saved: p.saved,
+      reach: p.reach,
+      avgWatchMs: p.avgWatchMs,
     })),
   };
 }
 
+/**
+ * Alcance y retención del último snapshot que los trae (solo Instagram, desde
+ * dic 2026). `viewsPerReach` > 1 = la misma persona lo vio más de una vez; el
+ * tiempo medio de reproducción es la única señal de retención que da una API
+ * oficial (TikTok Display API no la expone).
+ */
+function retentionOf(history: { views: number; reach: number | null; avgWatchMs: number | null }[]) {
+  const last = [...history].reverse().find((p) => p.reach !== null || p.avgWatchMs !== null);
+  if (!last) return null;
+  return {
+    reach: last.reach,
+    viewsPerReach:
+      last.reach && last.reach > 0 ? Number((last.views / last.reach).toFixed(2)) : null,
+    avgWatchSeconds: last.avgWatchMs === null ? null : Number((last.avgWatchMs / 1000).toFixed(1)),
+  };
+}
+
 /** Ranking de videos, filtrable por tipo de contenido y ventana de publicación. */
-export async function getTopVideos(params: {
-  contentType?: ContentTypeKey;
-  platform?: Platform;
-  account?: string;
-  publishedWithinDays?: number;
-  orderBy?: "views" | "engagement";
-  limit?: number;
-}) {
-  const [{ videos }, handles] = await Promise.all([
+export async function getTopVideos(
+  params: {
+    contentType?: ContentTypeKey;
+    platform?: Platform;
+    account?: string;
+    publishedWithinDays?: number;
+    orderBy?: "views" | "engagement";
+    limit?: number;
+  } & MetaFilters,
+) {
+  const [{ videos }, handles, meta] = await Promise.all([
     readGrowth(await scopeFor(params)),
     accountHandles(),
+    readVideoMeta(),
   ]);
   const cutoff = params.publishedWithinDays
     ? Date.now() - params.publishedWithinDays * 86_400_000
@@ -202,7 +313,7 @@ export async function getTopVideos(params: {
     ) {
       return false;
     }
-    return true;
+    return matchesMeta(r, meta, params);
   });
 
   const sorted = [...filtered].sort((a, b) =>
@@ -213,7 +324,9 @@ export async function getTopVideos(params: {
 
   return {
     total: filtered.length,
-    videos: sorted.slice(0, params.limit ?? 10).map((r) => videoSummary(r, handles)),
+    videos: sorted
+      .slice(0, params.limit ?? 10)
+      .map((r) => videoSummary(r, handles, meta)),
   };
 }
 
@@ -245,7 +358,7 @@ export async function getActivityTimeline(params: {
   const timeline = buildTimeline(
     {
       publishedAt: videos.map((r) => r.video.publishedAt),
-      snapshotSeries,
+      series: snapshotSeries,
       followerDeltas: followerDeltasByDay(accountSeries),
     },
     granularity,
@@ -254,10 +367,14 @@ export async function getActivityTimeline(params: {
   // Las claves (YYYY-MM-DD / YYYY-MM) son lexicográficamente ordenables. El
   // cutoff se llavea en la MISMA zona que los buckets (evita desfase de bordes).
   const cutoffDate = new Date(Date.now() - sinceDays * 86_400_000);
+  // Con semanas, la clave del bucket es el LUNES: comparar contra la clave de
+  // un día a mitad de semana tiraba en silencio la semana que contiene el corte.
   const cutoffKey =
     granularity === "month"
       ? monthKey(cutoffDate, CREATOR_TIMEZONE)
-      : dayKey(cutoffDate, CREATOR_TIMEZONE);
+      : granularity === "week"
+        ? weekKey(cutoffDate, CREATOR_TIMEZONE)
+        : dayKey(cutoffDate, CREATOR_TIMEZONE);
   const firstCapture = accountSeries
     .flatMap((s) => s.points.map((p) => p.capturedAt))
     .sort()[0];
@@ -265,7 +382,7 @@ export async function getActivityTimeline(params: {
   return {
     granularity,
     dataObservedSince: firstCapture ?? null,
-    note: "Las métricas 'gained' salen de deltas entre snapshots diarios; no hay datos anteriores al inicio de la ingesta. followersGained null = sin observación ese periodo.",
+    note: "Las métricas 'gained' salen de deltas entre snapshots diarios, más el tramo publicación → 1.ª captura de cada video (atribuido al día de publicación y reportado aparte en viewsGainedEstimated). Por eso hay vistas ganadas ANTES de dataObservedSince (la primera captura de seguidores): son reales pero estimadas. followersGained null = sin observación ese periodo.",
     buckets: timeline.filter((b) => b.bucket >= cutoffKey),
   };
 }
@@ -352,17 +469,24 @@ export async function comparePlatforms(params: { sinceDays?: number } = {}) {
       const published = videos.filter(
         (r) => r.video.publishedAt.getTime() >= cutoff,
       );
-      let viewsGained = 0;
-      for (const series of snapshotSeries) {
-        const sorted = [...series].sort(
-          (a, b) => a.capturedAt.getTime() - b.capturedAt.getTime(),
-        );
-        for (let i = 1; i < sorted.length; i++) {
-          if (sorted[i].capturedAt.getTime() >= cutoff) {
-            viewsGained += sorted[i].views - sorted[i - 1].views;
-          }
-        }
-      }
+      // Mismo primitivo que el Overview y el timeline: buckets diarios y se
+      // suman los que caen en la ventana. Antes esto era un tercer bucle de
+      // deltas inline, con su propia regla (ventana que TERMINA en la ventana)
+      // y el mismo bug del tramo 0 que el resto.
+      const daily = buildTimeline(
+        {
+          publishedAt: [],
+          series: snapshotSeries,
+          followerDeltas: [],
+        },
+        "day",
+      );
+      const inWindow = daily.filter((b) => b.bucket >= cutoffDay);
+      const viewsGained = inWindow.reduce((sum, b) => sum + b.viewsGained, 0);
+      const viewsGainedEstimated = inWindow.reduce(
+        (sum, b) => sum + b.viewsGainedEstimated,
+        0,
+      );
       const followersGained = followerDeltasByDay(accountSeries)
         .filter((d) => d.day >= cutoffDay)
         .reduce((sum, d) => sum + d.delta, 0);
@@ -383,6 +507,7 @@ export async function comparePlatforms(params: { sinceDays?: number } = {}) {
         followersGained,
         videosPublished: published.length,
         viewsGainedByCatalog: viewsGained,
+        viewsGainedEstimated,
         publishedInWindow: {
           totalViews: s.totalViews,
           avgViews: Math.round(s.avgViews),
@@ -394,7 +519,7 @@ export async function comparePlatforms(params: { sinceDays?: number } = {}) {
 
   return {
     windowDays: sinceDays,
-    note: "viewsGainedByCatalog = deltas de snapshots de TODO el catálogo en la ventana; publishedInWindow = solo lo publicado en la ventana (métricas acumuladas).",
+    note: "viewsGainedByCatalog = deltas de snapshots de TODO el catálogo en la ventana, incluido el tramo publicación → 1.ª captura de cada video; publishedInWindow = solo lo publicado en la ventana (métricas acumuladas). viewsGainedEstimated = parte de viewsGainedByCatalog cuyo reparto dentro de la ventana no se observó.",
     platforms: results,
   };
 }
@@ -562,12 +687,15 @@ export async function getGrowthSummary(
   ]);
 
   const summary = summarize(videos);
-  const bestDay = bestBucket(viewsByWeekday(videos));
-  const bestHour = bestBucket(viewsByHour(videos));
 
   return {
     accounts: accountSeries.map((s) => {
       const points = s.points.filter((p) => p.followers !== null);
+      // La franja se mide POR CUENTA: con todas juntas, la mediana de una hora
+      // dependía de qué cuenta publicó en ella (miles de vistas vs. decenas).
+      const own = videos.filter((r) => r.video.accountId === s.accountId);
+      const bestDay = bestBucket(viewsByWeekday(own));
+      const bestHour = bestBucket(viewsByHour(own));
       return {
         platform: s.platform,
         handle: s.handle,
@@ -575,6 +703,23 @@ export async function getGrowthSummary(
         followers: points.at(-1)?.followers ?? null,
         firstCapturedAt: points[0]?.capturedAt ?? null,
         lastCapturedAt: points.at(-1)?.capturedAt ?? null,
+        // Antes esto se llamaba `bestSlot` y se leía como "cuándo publicar
+        // porque tu audiencia está conectada". No es eso: es el rendimiento
+        // histórico de lo que YA se publicó en esa franja, y con promedio un
+        // solo viral se llevaba la franja (de ahí el célebre "domingo 1:00").
+        bestPublishSlotByHistory:
+          bestDay && bestHour
+            ? {
+                day: bestDay.label,
+                dayMedianViews: Math.round(bestDay.medianViews),
+                dayVideos: bestDay.count,
+                hour: bestHour.label,
+                hourMedianViews: Math.round(bestHour.medianViews),
+                hourVideos: bestHour.count,
+                timeZone: CREATOR_TIMEZONE,
+                basis: "median lifetime views of this account's videos published in that slot",
+              }
+            : null,
       };
     }),
     catalog: {
@@ -584,9 +729,517 @@ export async function getGrowthSummary(
       weightedEngagement: Number(summary.weightedEngagement.toFixed(4)),
     },
     gainedByMonth: gainedByMonth(snapshotSeries),
-    bestSlot:
-      bestDay && bestHour
-        ? { day: bestDay.label, hour: bestHour.label }
-        : null,
+    gainedByMonthNote:
+      "estimated = parte de gained del tramo publicación → 1.ª captura (vistas reales, reparto no observado). Pesa en los meses anteriores al inicio de la ingesta.",
+    bestPublishSlotNote:
+      "accounts[].bestPublishSlotByHistory, por cuenta. Rendimiento histórico de lo PUBLICADO en esa franja (mediana de vistas de por vida, en hora del creador), NO cuándo está conectada la audiencia: ninguna API oficial expone actividad de seguidores por hora. Para comparar horarios de forma limpia usa compare_groups con groupBy=publishHour, que normaliza por edad (vistas a 24 h).",
+  };
+}
+
+// ------------------------------------------------------ compare_groups
+
+/**
+ * Dimensiones por las que se pueden comparar grupos de videos.
+ *
+ * Las tres últimas salen de la **ficha del vault** (`ra_video_meta`), no de la
+ * plataforma: son lo que el creador decidió antes de publicar y la API no
+ * conoce. Un video sin ficha emparejada cae en el grupo "(sin ficha)" en vez de
+ * desaparecer, para que se vea cuánto catálogo queda fuera del análisis.
+ */
+export const GROUP_BY = [
+  "publishHour",
+  "weekday",
+  "contentType",
+  "account",
+  "formato",
+  "voz",
+  "experimento",
+] as const;
+export type GroupBy = (typeof GROUP_BY)[number];
+
+/** Etiqueta de los videos que aún no tienen ficha del vault emparejada. */
+const NO_FICHA = "(sin ficha)";
+
+/** Ventana de publicación por defecto (días) para comparar grupos. */
+const GROUPS_DEFAULT_DAYS = 60;
+
+interface MedianStat {
+  median: number | null;
+  /** videos que aportaron dato. */
+  counted: number;
+  /** videos del grupo sin dato (sin corchete de snapshots, o sin la métrica). */
+  missing: number;
+}
+
+function medianStat(values: number[], total: number, minGroup: number): MedianStat {
+  return {
+    median: values.length >= minGroup ? median(values) : null,
+    counted: values.length,
+    missing: total - values.length,
+  };
+}
+
+const round4 = (n: number | null) => (n === null ? null : Number(n.toFixed(4)));
+
+/**
+ * Compara grupos de videos con MEDIANAS y vistas normalizadas por edad.
+ *
+ * Por qué medianas: los grupos son chicos (un experimento de horarios son 4
+ * videos por franja) y un solo viral arrastra cualquier promedio. Por qué
+ * normalizadas por edad: las vistas de por vida premian al video más viejo, así
+ * que comparar "12:00 vs 19:00" con totales mide qué franja se probó primero.
+ *
+ * `viewsAt24h` / `viewsAt7d` salen de `viewsAtAgeHours`, que interpola entre
+ * snapshots reales y **dice cuánto interpoló**: con una sola captura diaria el
+ * hueco entre fotos es de ~24 h, así que los 24 h de un video de las 12:00 y
+ * los de uno de las 19:00 se estiman desde puntos distintos de su curva. Con la
+ * segunda captura de las 20:00 (`capture-evening.yml`) el hueco baja a 12 h.
+ * `useOrigin` permite estimar también los videos cuya primera foto llegó
+ * después de la edad pedida, tomando la publicación como cero: queda marcado
+ * porque subestima (la curva real es cóncava).
+ *
+ * Cada grupo reporta `counted` y `missing` en vez de rellenar los huecos, y
+ * `median: null` cuando no junta `minGroup` videos con dato.
+ */
+export async function compareGroups(
+  params: {
+    groupBy: GroupBy;
+    platform?: Platform;
+    account?: string;
+    sinceDays?: number;
+    minGroup?: number;
+    useOrigin?: boolean;
+  } & MetaFilters,
+) {
+  const sinceDays = params.sinceDays ?? GROUPS_DEFAULT_DAYS;
+  const minGroup = params.minGroup ?? MIN_COHORT;
+  const useOrigin = params.useOrigin ?? false;
+
+  const scope = await scopeFor(params);
+  const [{ videos }, series, handles, meta] = await Promise.all([
+    readGrowth(scope),
+    readVideoSeries(scope),
+    accountHandles(),
+    readVideoMeta(),
+  ]);
+
+  const cutoff = Date.now() - sinceDays * 86_400_000;
+  const rows = videos.filter(
+    (r) => r.video.publishedAt.getTime() >= cutoff && matchesMeta(r, meta, params),
+  );
+  const pointsOf = new Map<string, AgePoint[]>(
+    series.map((s) => [`${s.platform}:${s.externalId}`, s.points]),
+  );
+
+  const labelFor = (row: VideoWithMetrics): string => {
+    const at = row.video.publishedAt;
+    const ficha = meta.get(metaKey(row.video.platform, row.video.externalId));
+    switch (params.groupBy) {
+      case "publishHour":
+        return `${String(hourOfDay(at, CREATOR_TIMEZONE)).padStart(2, "0")}:00`;
+      case "weekday":
+        return weekday(at, CREATOR_TIMEZONE);
+      case "contentType":
+        return contentTypeLabel(classifyContentType(row.video.hashtags));
+      case "account":
+        return row.video.accountId
+          ? `@${handles.get(row.video.accountId) ?? row.video.accountId}`
+          : row.video.platform;
+      case "formato":
+        return ficha?.formato ?? NO_FICHA;
+      case "voz":
+        return ficha?.voz ?? NO_FICHA;
+      case "experimento":
+        return ficha?.experimento ?? NO_FICHA;
+    }
+  };
+
+  // Una franja o un tipo de contenido no se comparan MEZCLANDO cuentas: si la
+  // principal publica a las 12:00 y una secundaria de decenas de vistas a las
+  // 19:00, "12:00 gana" solo por la mezcla. Con varias cuentas en el alcance,
+  // cada grupo es (cuenta, valor) — mismo principio que los benchmarks.
+  const handleOf = (row: VideoWithMetrics): string =>
+    row.video.accountId
+      ? `@${handles.get(row.video.accountId) ?? row.video.accountId}`
+      : row.video.platform;
+  const accountsInRows = new Set(rows.map(handleOf));
+  const perAccount = params.groupBy !== "account" && accountsInRows.size > 1;
+
+  const grouped = new Map<string, { account: string | null; members: VideoWithMetrics[] }>();
+  for (const row of rows) {
+    const account = perAccount ? handleOf(row) : null;
+    const key = account ? `${account} · ${labelFor(row)}` : labelFor(row);
+    const entry = grouped.get(key) ?? { account, members: [] };
+    entry.members.push(row);
+    grouped.set(key, entry);
+  }
+
+  const groups = [...grouped.entries()].map(([group, { account, members }]) => {
+    const points = members.map(
+      (r) => pointsOf.get(`${r.video.platform}:${r.video.externalId}`) ?? [],
+    );
+    const opts = { useOrigin, minGroup };
+    const at24 = medianViewsAtHours(points, EARLY_HOURS, opts);
+    const at7d = medianViewsAtHours(points, WEEK_HOURS, opts);
+
+    const savedPer1k = members
+      .filter((r) => r.metrics.saved != null && r.metrics.views > 0)
+      .map((r) => ((r.metrics.saved as number) / r.metrics.views) * 1000);
+
+    return {
+      group,
+      account,
+      videos: members.length,
+      /** videos del grupo que no tienen serie temprana (fuera de la ventana de series). */
+      withoutSeries: points.filter((p) => p.length === 0).length,
+      viewsAt24h: {
+        median: at24.median === null ? null : Math.round(at24.median),
+        counted: at24.counted,
+        missing: at24.missing,
+      },
+      viewsAt7d: {
+        median: at7d.median === null ? null : Math.round(at7d.median),
+        counted: at7d.counted,
+        missing: at7d.missing,
+      },
+      savedPer1kViews: (() => {
+        const stat = medianStat(savedPer1k, members.length, minGroup);
+        return { ...stat, median: round4(stat.median) };
+      })(),
+      engagement: (() => {
+        const stat = medianStat(
+          members.map((r) => engagementRate(r.metrics)),
+          members.length,
+          minGroup,
+        );
+        return { ...stat, median: round4(stat.median) };
+      })(),
+      lifetimeViewsMedian: Math.round(
+        median(members.map((r) => r.metrics.views)) ?? 0,
+      ),
+    };
+  });
+
+  // Mejor primero por vistas a 24 h; los grupos sin mediana honesta, al final.
+  groups.sort((a, b) => {
+    if (a.account !== b.account) return (a.account ?? "") < (b.account ?? "") ? -1 : 1;
+    const av = a.viewsAt24h.median;
+    const bv = b.viewsAt24h.median;
+    if (av === null && bv === null) return a.group < b.group ? -1 : 1;
+    if (av === null) return 1;
+    if (bv === null) return -1;
+    return bv - av;
+  });
+
+  return {
+    groupBy: params.groupBy,
+    windowDays: sinceDays,
+    minGroup,
+    useOrigin,
+    timeZone: CREATOR_TIMEZONE,
+    videosConsidered: rows.length,
+    perAccount,
+    note: "Con varias cuentas en el alcance (sin account), cada grupo es cuenta · valor: comparar franjas o formatos mezclando una cuenta de miles de vistas con una de decenas mide la mezcla, no la franja. Las dimensiones formato / voz / experimento salen de la ficha del vault (ra_video_meta), no de la plataforma; los videos sin ficha caen en \"(sin ficha)\". Medianas, no promedios (un viral arrastra cualquier promedio en grupos chicos). viewsAt24h / viewsAt7d se interpolan entre snapshots reales: el cron captura 1-2 veces al día, así que son estimados — counted/missing dicen cuántos videos aportaron. median: null = el grupo no junta minGroup videos con dato. savedPer1kViews solo existe donde la plataforma expone guardados (TikTok a veces no). Ordenado por cuenta y luego por viewsAt24h desc.",
+    groups,
+  };
+}
+
+
+// ------------------------------------------------------ seguidores
+
+/**
+ * Reporte de seguidores POR CUENTA: ganados por semana, seguidores por cada
+ * 1.000 vistas ganadas y proyección a una meta al ritmo de las últimas 2 y 4
+ * semanas. Cada cuenta se calcula sola (nunca se suman seguidores de varias
+ * cuentas antes de sacar deltas) y la meta se aplica a cada una.
+ */
+const FOLLOWER_REPORT_WEEKS = 8;
+
+export async function getFollowerReport(
+  params: { platform?: Platform; account?: string; goal?: number; weeks?: number } = {},
+) {
+  const scope = await scopeFor(params);
+  const { accountSeries } = await readGrowth(scope);
+  const goal = params.goal ?? DEFAULT_FOLLOWER_GOAL;
+  const weeks = params.weeks ?? FOLLOWER_REPORT_WEEKS;
+
+  // Solo se leen los snapshots de las semanas reportadas (+1 de margen para el
+  // delta de borde): leer la historia completa de todas las cuentas pasaba de
+  // los 60 s del MCP. La semana de margen sale inflada y se descarta con
+  // `sinceWeek` (ver `readSnapshotSeries`).
+  const sinceWeek = weekKey(new Date(Date.now() - (weeks - 1) * 7 * 86_400_000), CREATOR_TIMEZONE);
+  const capturedSince = new Date(Date.parse(`${sinceWeek}T00:00:00Z`) - 7 * 86_400_000);
+
+  const accounts = await Promise.all(
+    accountSeries.map(async (s) => {
+      const series = await readSnapshotSeries({ account: { accountId: s.accountId } }, capturedSince);
+      const report = followerReport({
+        points: s.points.map((p) => ({
+          capturedAt: new Date(p.capturedAt),
+          followers: p.followers,
+        })),
+        series,
+        goal,
+        weeks,
+        sinceWeek,
+      });
+      return { platform: s.platform, handle: s.handle, isPrimary: s.isPrimary, ...report };
+    }),
+  );
+
+  return {
+    goal,
+    timeZone: CREATOR_TIMEZONE,
+    accounts,
+    note:
+      "Semanas lunes-domingo en hora del creador. followersGained null = sin lecturas esa semana (≠ 0); la primera y la semana en curso suelen ser parciales. followersPer1kViews = seguidores ganados / vistas ganadas × 1.000 (vistas de TODO el catálogo de la cuenta esa semana, no solo de lo publicado). La proyección extrapola el ritmo lineal de la ventana: es null si el ritmo es ≤ 0 o si aún no hay historia tan larga.",
+  };
+}
+
+const ATTRIBUTION_DEFAULT_DAYS = 30;
+
+/**
+ * Seguidores ganados por la cuenta en la ventana de cada video (día de
+ * publicación + el siguiente). Correlación, no causalidad: el delta de la
+ * cuenta lo mueve todo el catálogo. Por eso cada video dice si comparte
+ * ventana con otro de su misma cuenta.
+ */
+export async function getFollowerAttribution(
+  params: { platform?: Platform; account?: string; sinceDays?: number; limit?: number } = {},
+) {
+  const sinceDays = params.sinceDays ?? ATTRIBUTION_DEFAULT_DAYS;
+  const scope = await scopeFor(params);
+  const [{ videos, accountSeries }, handles] = await Promise.all([
+    readGrowth(scope),
+    accountHandles(),
+  ]);
+
+  const deltasByAccount = new Map<string, FollowerDelta[]>(
+    accountSeries.map((s) => [
+      s.accountId,
+      dailyFollowerDeltas(
+        s.points.map((p) => ({ capturedAt: new Date(p.capturedAt), followers: p.followers })),
+      ),
+    ]),
+  );
+  const cutoff = Date.now() - sinceDays * 86_400_000;
+  const recent = videos.filter((r) => r.video.publishedAt.getTime() >= cutoff);
+  const attributed = attributeFollowers(recent, deltasByAccount);
+
+  return {
+    sinceDays,
+    videosInWindow: recent.length,
+    withObservedWindow: attributed.length,
+    note:
+      "gained = seguidores que ganó la CUENTA en el día de publicación y el siguiente (hora del creador). Correlación, no causalidad: el delta lo mueve todo el catálogo. sharedWindow = otro video de la misma cuenta cae en la misma ventana, así que el crédito es compartido. Los videos sin lecturas de seguidores en su ventana se omiten.",
+    videos: attributed.slice(0, params.limit ?? 20).map((a) => ({
+      ...videoSummary(a.row, handles),
+      followersGained: a.gained,
+      followersPer1kViews:
+        a.row.metrics.views > 0
+          ? Math.round((a.gained / a.row.metrics.views) * 1000 * 100) / 100
+          : null,
+      sharedWindow: a.sharedWindow,
+    })),
+  };
+}
+
+
+// ------------------------------------------------------ comentarios
+
+const COMMENTS_DEFAULT_DAYS = 30;
+
+/**
+ * Busca en los comentarios guardados (solo Instagram: TikTok no los da por API
+ * oficial). `query` filtra por texto; `terms` cuenta menciones por término —
+ * pensado para pasarle la lista de campeones y ver cuáles pide la audiencia.
+ * Ignora mayúsculas, acentos y apóstrofes ("Kai'Sa" = "kaisa").
+ */
+export async function searchComments(params: {
+  query?: string;
+  terms?: string[];
+  account?: string;
+  externalId?: string;
+  sinceDays?: number;
+  limit?: number;
+}) {
+  const sinceDays = params.sinceDays ?? COMMENTS_DEFAULT_DAYS;
+  const since = new Date(Date.now() - sinceDays * 86_400_000);
+  const [all, handles, scoped] = await Promise.all([
+    readComments(since),
+    accountHandles(),
+    params.account
+      ? scopeFor({ platform: "instagram", account: params.account })
+      : Promise.resolve(null),
+  ]);
+
+  const accountId =
+    scoped && typeof scoped.account === "object" ? scoped.account.accountId : null;
+  const inScope = all.filter(
+    (c) =>
+      (!accountId || c.video.accountId === accountId) &&
+      (!params.externalId || c.video.externalId === params.externalId),
+  );
+  const query = params.query;
+  const matches = query
+    ? inScope.filter((c) => mentions(normalizeText(c.text), query))
+    : inScope;
+
+  return {
+    sinceDays,
+    platform: "instagram",
+    totals: {
+      comments: inScope.length,
+      videos: new Set(inScope.map((c) => c.videoId)).size,
+      matching: matches.length,
+    },
+    mentions: params.terms?.length ? countMentions(inScope, params.terms) : undefined,
+    note:
+      inScope.length === 0
+        ? "Sin comentarios guardados en la ventana. Se capturan cada noche (20:00) de los Reels de los últimos 14 días, y solo si el token de Instagram tiene el permiso instagram_business_manage_comments: sin él Meta responde vacío (ver docs/permisos-instagram.md)."
+        : "Solo comentarios top-level (los 50 más recientes de cada Reel por captura). mentions cuenta comentarios que nombran el término como palabra completa; likes = likes de esos comentarios.",
+    comments: matches.slice(0, params.limit ?? 50).map((c) => ({
+      text: c.text,
+      username: c.username,
+      likeCount: c.likeCount,
+      replyCount: c.replyCount,
+      commentedAt: c.commentedAt,
+      video: {
+        account: handles.get(c.video.accountId) ?? null,
+        externalId: c.video.externalId,
+        caption: c.video.caption,
+        url: c.video.url,
+        publishedAt: c.video.publishedAt,
+      },
+    })),
+  };
+}
+
+
+// ------------------------------------------------------ TikTok Studio
+
+const STUDIO_DEFAULT_DAYS = 56;
+
+const daysAgoKey = (days: number) =>
+  dayKey(new Date(Date.now() - days * 86_400_000), CREATOR_TIMEZONE);
+
+/**
+ * Cuándo está conectada la audiencia (FollowerActivity importado de TikTok
+ * Studio), por cuenta. Distinto de `bestPublishSlotByHistory`, que mide cuándo
+ * rindió lo publicado.
+ */
+export async function getAudienceActivity(
+  params: { platform?: Platform; account?: string; sinceDays?: number } = {},
+) {
+  const sinceDays = params.sinceDays ?? STUDIO_DEFAULT_DAYS;
+  const scope = await scopeFor({ platform: params.platform ?? "tiktok", account: params.account });
+  const accounts = await resolveAccounts(scope);
+  const sinceDay = daysAgoKey(sinceDays);
+
+  const results = await Promise.all(
+    accounts.map(async (a) => ({
+      platform: a.platform,
+      handle: a.handle,
+      ...audienceByHour(await readFollowerActivity(a.accountId, sinceDay)),
+    })),
+  );
+  return {
+    sinceDays,
+    note: "Seguidores activos por hora según TikTok Studio (FollowerActivity), promediados por hora entre los días importados; horas en la hora local con que Studio hizo la descarga. days = 0 → esa cuenta no tiene descargas importadas en la ventana: ver docs/importar-studio.md (Studio solo guarda 7 días, hay que importar cada semana).",
+    accounts: results,
+  };
+}
+
+/**
+ * Lo que solo da TikTok Studio, día por día y por cuenta (vistas oficiales,
+ * visitas al perfil, público nuevo vs. que regresa, seguidores) junto a las
+ * vistas que estima Reels Analytics con deltas de snapshots — para ver qué tanto
+ * cuadra el estimado, y para usar el dato oficial donde existe.
+ */
+export async function getStudioDaily(
+  params: { platform?: Platform; account?: string; sinceDays?: number } = {},
+) {
+  const sinceDays = params.sinceDays ?? 28;
+  const scope = await scopeFor({ platform: params.platform ?? "tiktok", account: params.account });
+  const accounts = await resolveAccounts(scope);
+  const sinceDay = daysAgoKey(sinceDays);
+  // Snapshots desde una semana antes de la ventana: el margen absorbe el
+  // "tramo 0" inflado de las series recortadas (ver `readSnapshotSeries`).
+  const capturedSince = new Date(Date.parse(`${sinceDay}T00:00:00Z`) - 7 * 86_400_000);
+
+  const results = await Promise.all(
+    accounts.map(async (a) => {
+      const [studio, series] = await Promise.all([
+        readStudioDaily(a.accountId, sinceDay),
+        readSnapshotSeries({ account: { accountId: a.accountId } }, capturedSince),
+      ]);
+      const buckets = new Map(
+        buildTimeline({ publishedAt: [], series, followerDeltas: [] }, "day").map((b) => [
+          b.bucket,
+          b,
+        ]),
+      );
+      // Días antes de la primera captura de la cuenta: sin estimado (null),
+      // no "0 vistas" — un 0 se leería como que el estimado se quedó corto.
+      const firstCapture = series
+        .flatMap((v) => v.points.map((p) => p.capturedAt.getTime()))
+        .reduce((min, t) => Math.min(min, t), Infinity);
+      const firstDay = Number.isFinite(firstCapture)
+        ? dayKey(new Date(firstCapture), CREATOR_TIMEZONE)
+        : null;
+      const days = studio.map((d) => {
+        const covered = firstDay !== null && d.day >= firstDay;
+        const bucket = buckets.get(d.day);
+        const snapshotViews = covered ? (bucket?.viewsGained ?? 0) : null;
+        // La parte del tramo publicación → 1.ª captura: vistas reales cuyo día
+        // no se observó. Si pesa, el cociente de ese día no es comparable.
+        const snapshotViewsEstimated = covered ? (bucket?.viewsGainedEstimated ?? 0) : null;
+        const viewers =
+          d.newViewers !== null && d.returningViewers !== null
+            ? d.newViewers + d.returningViewers
+            : null;
+        return {
+          ...d,
+          snapshotViews,
+          snapshotViewsEstimated,
+          snapshotVsStudio:
+            snapshotViews !== null && d.views && d.views > 0
+              ? Number((snapshotViews / d.views).toFixed(3))
+              : null,
+          returningShare:
+            viewers && viewers > 0 ? Number((d.returningViewers! / viewers).toFixed(3)) : null,
+          followersPer1kViews:
+            d.followersGained !== null && d.views && d.views > 0
+              ? Number(((d.followersGained / d.views) * 1000).toFixed(2))
+              : null,
+        };
+      });
+      const sum = (pick: (x: (typeof days)[number]) => number | null) =>
+        days.reduce((acc, x) => acc + (pick(x) ?? 0), 0);
+      const studioViews = sum((x) => (x.views !== null ? x.views : null));
+      return {
+        platform: a.platform,
+        handle: a.handle,
+        studioDays: days.length,
+        totals: days.length
+          ? {
+              studioViews,
+              // Solo días con las DOS cifras, para que el total sea comparable.
+              snapshotViews: sum((x) => (x.views !== null ? x.snapshotViews : null)),
+              studioViewsComparable: sum((x) =>
+                x.views !== null && x.snapshotViews !== null ? x.views : null,
+              ),
+              profileViews: sum((x) => x.profileViews),
+              followersGained: sum((x) => x.followersGained),
+            }
+          : null,
+        days,
+      };
+    }),
+  );
+  return {
+    sinceDays,
+    note: "views/profileViews/newViewers/returningViewers/followersGained son los de TikTok Studio (importados de sus descargas: verdad oficial). snapshotViews = lo que estima Reels Analytics con deltas de snapshots para ese día (hora del creador); null = día anterior a la primera captura de la cuenta (sin estimado, no 0). snapshotViewsEstimated = parte de snapshotViews que viene del tramo publicación → 1.ª captura (reparto no observado: si pesa, ese día no es comparable). snapshotVsStudio < 1 = el estimado se queda corto. totals.snapshotViews se compara contra totals.studioViewsComparable (mismos días). Sin filas (studioDays = 0) → no hay descargas importadas en la ventana (docs/importar-studio.md).",
+    accounts: results,
   };
 }

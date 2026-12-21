@@ -45,6 +45,9 @@ const SPEC = {
   // header Host (spoofable). Sin barra final. Obligatoria: sin ella el flujo
   // OAuth del MCP no puede emitir ni validar tokens (`requireEnv` ya lanzaba).
   APP_URL: { required: true },
+  // Carpeta del vault de Obsidian, solo para `scripts/import-vault.ts` (local).
+  // La app desplegada nunca la lee: el vault vive en la máquina del creador.
+  VAULT_PATH: { required: false },
 } satisfies Record<string, EnvSpec>;
 
 export type EnvKey = keyof typeof SPEC;

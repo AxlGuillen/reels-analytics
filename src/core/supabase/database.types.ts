@@ -257,34 +257,292 @@ export type Database = {
         }
         Relationships: []
       }
+      ra_studio_daily: {
+        Row: {
+          account_id: string
+          comments: number | null
+          day: string
+          followers: number | null
+          followers_gained: number | null
+          imported_at: string
+          likes: number | null
+          new_viewers: number | null
+          profile_views: number | null
+          returning_viewers: number | null
+          shares: number | null
+          source_file: string | null
+          total_viewers: number | null
+          updated_at: string
+          views: number | null
+        }
+        Insert: {
+          account_id: string
+          comments?: number | null
+          day: string
+          followers?: number | null
+          followers_gained?: number | null
+          imported_at?: string
+          likes?: number | null
+          new_viewers?: number | null
+          profile_views?: number | null
+          returning_viewers?: number | null
+          shares?: number | null
+          source_file?: string | null
+          total_viewers?: number | null
+          updated_at?: string
+          views?: number | null
+        }
+        Update: {
+          account_id?: string
+          comments?: number | null
+          day?: string
+          followers?: number | null
+          followers_gained?: number | null
+          imported_at?: string
+          likes?: number | null
+          new_viewers?: number | null
+          profile_views?: number | null
+          returning_viewers?: number | null
+          shares?: number | null
+          source_file?: string | null
+          total_viewers?: number | null
+          updated_at?: string
+          views?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_studio_daily_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "ra_social_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ra_studio_demographics: {
+        Row: {
+          account_id: string
+          captured_on: string
+          dimension: string
+          imported_at: string
+          label: string
+          share: number
+          source_file: string | null
+        }
+        Insert: {
+          account_id: string
+          captured_on: string
+          dimension: string
+          imported_at?: string
+          label: string
+          share: number
+          source_file?: string | null
+        }
+        Update: {
+          account_id?: string
+          captured_on?: string
+          dimension?: string
+          imported_at?: string
+          label?: string
+          share?: number
+          source_file?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_studio_demographics_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "ra_social_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ra_studio_follower_activity: {
+        Row: {
+          account_id: string
+          active_followers: number
+          day: string
+          hour: number
+          imported_at: string
+          source_file: string | null
+        }
+        Insert: {
+          account_id: string
+          active_followers: number
+          day: string
+          hour: number
+          imported_at?: string
+          source_file?: string | null
+        }
+        Update: {
+          account_id?: string
+          active_followers?: number
+          day?: string
+          hour?: number
+          imported_at?: string
+          source_file?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_studio_follower_activity_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "ra_social_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ra_video_comments: {
+        Row: {
+          commented_at: string
+          external_id: string
+          first_seen_at: string
+          like_count: number | null
+          reply_count: number | null
+          text: string
+          updated_at: string
+          username: string | null
+          video_id: string
+        }
+        Insert: {
+          commented_at: string
+          external_id: string
+          first_seen_at?: string
+          like_count?: number | null
+          reply_count?: number | null
+          text?: string
+          updated_at?: string
+          username?: string | null
+          video_id: string
+        }
+        Update: {
+          commented_at?: string
+          external_id?: string
+          first_seen_at?: string
+          like_count?: number | null
+          reply_count?: number | null
+          text?: string
+          updated_at?: string
+          username?: string | null
+          video_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_video_comments_video_id_fkey"
+            columns: ["video_id"]
+            isOneToOne: false
+            referencedRelation: "ra_video_latest_snapshot"
+            referencedColumns: ["video_id"]
+          },
+          {
+            foreignKeyName: "ra_video_comments_video_id_fkey"
+            columns: ["video_id"]
+            isOneToOne: false
+            referencedRelation: "ra_videos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ra_video_meta: {
+        Row: {
+          confidence: number
+          cuenta_ficha: string | null
+          estado: string | null
+          experimento: string | null
+          ficha_path: string
+          formato: string | null
+          frontmatter: Json
+          imported_at: string
+          matched_by: string
+          titulo: string | null
+          updated_at: string
+          video_id: string
+          voz: string | null
+        }
+        Insert: {
+          confidence?: number
+          cuenta_ficha?: string | null
+          estado?: string | null
+          experimento?: string | null
+          ficha_path: string
+          formato?: string | null
+          frontmatter?: Json
+          imported_at?: string
+          matched_by: string
+          titulo?: string | null
+          updated_at?: string
+          video_id: string
+          voz?: string | null
+        }
+        Update: {
+          confidence?: number
+          cuenta_ficha?: string | null
+          estado?: string | null
+          experimento?: string | null
+          ficha_path?: string
+          formato?: string | null
+          frontmatter?: Json
+          imported_at?: string
+          matched_by?: string
+          titulo?: string | null
+          updated_at?: string
+          video_id?: string
+          voz?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ra_video_meta_video_id_fkey"
+            columns: ["video_id"]
+            isOneToOne: true
+            referencedRelation: "ra_video_latest_snapshot"
+            referencedColumns: ["video_id"]
+          },
+          {
+            foreignKeyName: "ra_video_meta_video_id_fkey"
+            columns: ["video_id"]
+            isOneToOne: true
+            referencedRelation: "ra_videos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ra_video_snapshots: {
         Row: {
+          avg_watch_ms: number | null
           captured_at: string
           comments: number
           id: number
           likes: number
+          reach: number | null
           saved: number | null
           shares: number
+          total_watch_ms: number | null
           video_id: string
           views: number
         }
         Insert: {
+          avg_watch_ms?: number | null
           captured_at?: string
           comments: number
           id?: never
           likes: number
+          reach?: number | null
           saved?: number | null
           shares: number
+          total_watch_ms?: number | null
           video_id: string
           views: number
         }
         Update: {
+          avg_watch_ms?: number | null
           captured_at?: string
           comments?: number
           id?: never
           likes?: number
+          reach?: number | null
           saved?: number | null
           shares?: number
+          total_watch_ms?: number | null
           video_id?: string
           views?: number
         }

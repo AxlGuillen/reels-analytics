@@ -1,4 +1,11 @@
-import type { IgInsights, IgInsightsResponse, IgMedia, IgPage, IgUser } from "./types";
+import type {
+  IgComment,
+  IgInsights,
+  IgInsightsResponse,
+  IgMedia,
+  IgPage,
+  IgUser,
+} from "./types";
 
 /**
  * Cliente HTTP de bajo nivel para la Instagram Graph API (Instagram Login).
@@ -37,6 +44,26 @@ const MEDIA_FIELDS = [
 
 /** Insights por Reel que necesita el dominio (likes/comments también los da). */
 const INSIGHT_METRICS = ["views", "likes", "comments", "shares", "saved"];
+
+/**
+ * Insights extra de Reels, gratis en la MISMA llamada (dic 2026, probados contra
+ * la cuenta real). Ojo: si UNA métrica de la lista no aplica al media, la API
+ * rechaza la llamada entera con #100 — `reposts` la tumbaba, y `follows` /
+ * `profile_visits` no existen para REELS. Por eso `fetchMediaInsights` reintenta
+ * con la lista base ante un #100: un extra que Meta retire no puede dejar a
+ * todos los Reels sin vistas.
+ *
+ * El reintento es SOLO para el #100 que habla de métricas: Meta también da #100
+ * a un media borrado ("Object … does not exist"), y reintentar eso gasta dos
+ * llamadas por Reel muerto en cada corrida. Y si un extra deja de existir, el
+ * fallback se recuerda el resto de la invocación: sin eso cada Reel costaría
+ * dos llamadas (~300 por corrida, por encima del rate limit de ~200/hora).
+ */
+const EXTRA_INSIGHT_METRICS = [
+  "reach",
+  "ig_reels_avg_watch_time",
+  "ig_reels_video_view_total_time",
+];
 
 /** Máximo de media por página que pedimos a la API. */
 export const MAX_MEDIA_PER_PAGE = 50;
@@ -129,14 +156,65 @@ export function fetchMediaPage(
   });
 }
 
+const COMMENT_FIELDS = ["id", "text", "timestamp", "like_count", "username", "replies{id}"];
+
+/** Tope de la API por página de comentarios. */
+export const MAX_COMMENTS_PER_PAGE = 50;
+
+/**
+ * Una página de comentarios top-level de un Reel (los más recientes). Exige el
+ * permiso `instagram_business_manage_comments` en el token; SIN él, Meta no da
+ * error: responde `data: []` (con `paging`), así que el vacío no prueba nada —
+ * quien llama lo contrasta con el `comments_count` del Reel.
+ */
+export function fetchMediaComments(
+  accessToken: string,
+  mediaId: string,
+): Promise<IgPage<IgComment>> {
+  return request<IgPage<IgComment>>(`${mediaId}/comments`, accessToken, {
+    fields: COMMENT_FIELDS.join(","),
+    limit: String(MAX_COMMENTS_PER_PAGE),
+  });
+}
+
 /** Insights de un Reel, aplanados a `{ metric: value }`. */
+/** true tras el primer rechazo de los extras (vive lo que dura la invocación). */
+let extrasUnsupported = false;
+
+/** Solo para tests: olvida el fallback recordado. */
+export function resetInsightsFallback(): void {
+  extrasUnsupported = false;
+}
+
+/** #100 que se queja de una MÉTRICA (no de un media borrado o inaccesible). */
+function isUnsupportedMetricError(err: unknown): boolean {
+  return (
+    err instanceof InstagramApiError &&
+    String(err.code) === "100" &&
+    /metric/i.test(err.message)
+  );
+}
+
 export async function fetchMediaInsights(
   accessToken: string,
   mediaId: string,
 ): Promise<IgInsights> {
-  const res = await request<IgInsightsResponse>(`${mediaId}/insights`, accessToken, {
-    metric: INSIGHT_METRICS.join(","),
-  });
+  const ask = (metrics: string[]) =>
+    request<IgInsightsResponse>(`${mediaId}/insights`, accessToken, {
+      metric: metrics.join(","),
+    });
+  let res: IgInsightsResponse;
+  if (extrasUnsupported) {
+    res = await ask(INSIGHT_METRICS);
+  } else {
+    try {
+      res = await ask([...INSIGHT_METRICS, ...EXTRA_INSIGHT_METRICS]);
+    } catch (err) {
+      if (!isUnsupportedMetricError(err)) throw err;
+      res = await ask(INSIGHT_METRICS);
+      extrasUnsupported = true;
+    }
+  }
   const out: IgInsights = {};
   for (const entry of res.data) {
     out[entry.name] = entry.values[0]?.value ?? 0;

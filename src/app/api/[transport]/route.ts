@@ -7,14 +7,21 @@ import { lookupAccessToken } from "@/modules/oauth/store";
 import { TOOL_META } from "@/modules/mcp/catalog";
 import { safeEqual } from "@/modules/oauth/tokens";
 import {
+  compareGroups,
   comparePlatforms,
   getActivityTimeline,
+  getAudienceActivity,
   getBreakouts,
+  getFollowerAttribution,
+  getFollowerReport,
   getGrowthSummary,
   getHashtagStats,
   getScriptStatsBlock,
+  getStudioDaily,
   getTopVideos,
   getVideoStats,
+  GROUP_BY,
+  searchComments,
   searchVideos,
 } from "@/modules/mcp/tools";
 
@@ -42,6 +49,28 @@ const accountSchema = z
 const contentTypeSchema = z.enum(
   Object.keys(CONTENT_TYPES) as [ContentTypeKey, ...ContentTypeKey[]],
 );
+// Filtros que salen de la ficha del vault (ra_video_meta). Texto libre a
+// propósito: los valores los decide el creador en su vault, no el código, y un
+// enum aquí se quedaría atrás el día que invente un formato nuevo.
+const metaFilterSchema = {
+  formato: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Formato de la ficha del vault (opinion, soloq-challenge, cumplelolero, relato-de-partida, highlights...). Excluye los videos sin ficha",
+    ),
+  voz: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Voz de la ficha: tts-dui (la voz de Dui) o axl (la del creador)"),
+  experimento: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Nombre del experimento en la ficha, p. ej. 2026-11-voz-axl-vs-tts"),
+};
 
 function json(data: unknown) {
   return {
@@ -60,6 +89,7 @@ const mcpHandler = createMcpHandler(
           platform: platformSchema.optional(),
           account: accountSchema.optional(),
           limit: z.number().int().min(1).max(50).optional(),
+          ...metaFilterSchema,
         },
       },
       async (args) => json(await searchVideos(args)),
@@ -89,6 +119,7 @@ const mcpHandler = createMcpHandler(
           publishedWithinDays: z.number().int().min(1).optional(),
           orderBy: z.enum(["views", "engagement"]).optional(),
           limit: z.number().int().min(1).max(50).optional(),
+          ...metaFilterSchema,
         },
       },
       async (args) => json(await getTopVideos(args)),
@@ -173,6 +204,145 @@ const mcpHandler = createMcpHandler(
         },
       },
       async (args) => json(await getGrowthSummary(args)),
+    );
+
+    server.registerTool(
+      "compare_groups",
+      {
+        ...TOOL_META.compare_groups,
+        inputSchema: {
+          groupBy: z
+            .enum(GROUP_BY)
+            .describe(
+              "Dimensión: publishHour (hora de publicación en hora del creador), weekday, contentType, account, o las de la ficha del vault — formato, voz, experimento",
+            ),
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          sinceDays: z
+            .number()
+            .int()
+            .min(1)
+            .max(120)
+            .optional()
+            .describe("Ventana de publicación; default 60"),
+          minGroup: z
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .optional()
+            .describe(
+              "Mínimo de videos con dato para dar mediana; default 4. Bájalo para experimentos chicos, sabiendo que la mediana será frágil",
+            ),
+          useOrigin: z
+            .boolean()
+            .optional()
+            .describe(
+              "Permite estimar la edad pedida desde el cero de la publicación cuando la primera captura llegó después. Suma videos al conteo pero subestima sus vistas",
+            ),
+          ...metaFilterSchema,
+        },
+      },
+      async (args) => json(await compareGroups(args)),
+    );
+
+    server.registerTool(
+      "get_follower_report",
+      {
+        ...TOOL_META.get_follower_report,
+        inputSchema: {
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          goal: z
+            .number()
+            .int()
+            .min(1)
+            .max(100_000_000)
+            .optional()
+            .describe("Meta de seguidores para la proyección; default 10000"),
+          weeks: z
+            .number()
+            .int()
+            .min(1)
+            .max(52)
+            .optional()
+            .describe("Semanas recientes a devolver; default 8"),
+        },
+      },
+      async (args) => json(await getFollowerReport(args)),
+    );
+
+    server.registerTool(
+      "get_follower_attribution",
+      {
+        ...TOOL_META.get_follower_attribution,
+        inputSchema: {
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          sinceDays: z
+            .number()
+            .int()
+            .min(1)
+            .max(365)
+            .optional()
+            .describe("Ventana de publicación; default 30"),
+          limit: z.number().int().min(1).max(100).optional().describe("Default 20"),
+        },
+      },
+      async (args) => json(await getFollowerAttribution(args)),
+    );
+
+    server.registerTool(
+      "search_comments",
+      {
+        ...TOOL_META.search_comments,
+        inputSchema: {
+          query: z.string().min(1).max(200).optional().describe("Texto a buscar (palabra o frase)"),
+          terms: z
+            .array(z.string().min(1).max(60))
+            .max(300)
+            .optional()
+            .describe("Términos a contar (p. ej. nombres de campeones); devuelve menciones por término"),
+          account: accountSchema.optional(),
+          externalId: z.string().min(1).optional().describe("Solo los comentarios de este Reel"),
+          sinceDays: z
+            .number()
+            .int()
+            .min(1)
+            .max(365)
+            .optional()
+            .describe("Ventana por fecha del comentario; default 30"),
+          limit: z.number().int().min(1).max(200).optional().describe("Comentarios a devolver; default 50"),
+        },
+      },
+      async (args) => json(await searchComments(args)),
+    );
+
+    const studioWindow = z.number().int().min(1).max(365).optional();
+    server.registerTool(
+      "get_audience_activity",
+      {
+        ...TOOL_META.get_audience_activity,
+        inputSchema: {
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          sinceDays: studioWindow.describe("Ventana de días importados; default 56"),
+        },
+      },
+      async (args) => json(await getAudienceActivity(args)),
+    );
+
+    server.registerTool(
+      "get_studio_daily",
+      {
+        ...TOOL_META.get_studio_daily,
+        inputSchema: {
+          platform: platformSchema.optional(),
+          account: accountSchema.optional(),
+          sinceDays: studioWindow.describe("Ventana en días; default 28"),
+        },
+      },
+      async (args) => json(await getStudioDaily(args)),
     );
   },
   {},

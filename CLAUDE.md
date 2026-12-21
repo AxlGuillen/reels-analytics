@@ -64,7 +64,9 @@ los experimentos de contenido abiertos.
 expone la analítica persistida como tools de solo lectura (`modules/mcp/tools.ts`:
 search_videos, get_video_stats con corte por edad, get_top_videos, get_growth_summary,
 get_activity_timeline día/semana/mes, get_hashtag_stats, compare_platforms,
-get_breakouts, get_script_stats_block → YAML para el frontmatter de guiones)
+get_breakouts, get_script_stats_block → YAML para el frontmatter de guiones,
+compare_groups, get_follower_report, get_follower_attribution, search_comments,
+get_audience_activity, get_studio_daily)
 para consumirla desde Claude — p. ej. cruzar los guiones del vault de Obsidian con el
 rendimiento real. **Alcance**: sin `account` las tools leen TODAS las cuentas (como el panel);
 con `account` (@handle, con o sin @) solo esa — `scopeFor` en `tools.ts` falla con la lista de
@@ -515,6 +517,180 @@ Navegar semanas/meses o el filtro de mes de `/growth` solo recorta lo cacheado. 
 - En `next dev`, un request con `Cache-Control: no-cache` (p. ej. `fetch(..., {cache:
   "no-store"})` o recarga forzada) se salta el caché: no confundirlo con un caché roto.
 
+**Metadatos editoriales del vault (`ra_video_meta`, dic 2026):** la plataforma solo devuelve
+caption, fecha y métricas; **con qué voz se narró un video, a qué experimento pertenece y qué
+formato es vive en la ficha del vault de Obsidian**. `scripts/import-vault.ts` (local, bun) lee
+`videos/AAAA-MM/*.md` con `tipo: video`, las empareja con los videos ya ingeridos y lo guarda.
+Guía completa en `docs/importar-vault.md`.
+- **Tabla aparte, no columnas en `ra_videos`**: `ra_videos` guarda lo que devuelve la API
+  (crudo, reimportable); esto es trabajo editorial que un re-ingest pisaría. Una ficha
+  cross-posteada produce DOS filas (TikTok e IG son dos videos con la misma ficha), por eso la
+  llave es el video y `ficha_path` se repite.
+- **La ingesta NUNCA escribe esta tabla.** Solo el script.
+- **El emparejado es puro y testeado** (`modules/vault/match.ts`), en cascada: id exacto de
+  `stats.<plataforma>.id` → `url` → `reels_id` escrito por una corrida previa → similitud
+  (Dice sobre palabras y bigramas) entre los videos de ESA cuenta publicados en ±3 días, con un
+  castigo del 8 % por día de distancia. El castigo existe por la serie diaria del SoloQ: sus
+  captions reescriben el título, así que días vecinos puntúan casi igual y la fecha es lo único
+  que los separa (bajó los ambiguos de 4 a 1). Si el mejor no le saca un 10 % al segundo, se
+  marca **ambiguo y no se escribe**: adivinar contamina un experimento sin que se note. Un id
+  exacto siempre gana a una similitud, aunque la similitud sea 1.
+- **Dry-run por defecto**; `--write` toca la base; `--write-back` es la ÚNICA escritura fuera
+  del repo (escribe `reels_id` en las fichas emparejadas por similitud) y va en un flag aparte.
+- **El parser de frontmatter** (`modules/vault/frontmatter.ts`) es un subconjunto chico de YAML
+  escrito a mano, puro y testeado. Dos trampas que ya están cubiertas: una fecha `2026-11-01`
+  NO es un número, y un id de TikTok son 19 dígitos — como `Number` se redondea y deja de
+  emparejar (por eso solo se convierten números de ≤15 dígitos). Una línea que no se entiende
+  se ignora en vez de abortar un import de cientos de fichas.
+- **MCP**: `compare_groups` gana las dimensiones `formato`, `voz` y `experimento`; los videos
+  sin ficha caen en `"(sin ficha)"` en vez de desaparecer, para ver cuánto catálogo queda
+  fuera. `search_videos` y `get_top_videos` ganan esos tres como filtros (filtrar por un campo
+  de la ficha EXCLUYE lo que no tiene ficha: no se puede afirmar la voz de un video sin ficha),
+  y `videoSummary` trae un bloque `meta` con `matchedBy` y `confidence` a la vista.
+- **Categoría nueva = editar el vault, no el código.** Para aislar "guías" se cambia `formato:`
+  en las fichas y se reimporta: aparece sola en `compare_groups` y en los filtros. Por eso NO
+  se añadió un tipo `guias` a `content-type.ts`: las guías no comparten hashtag (`#builds` se
+  usó 2 de 7 veces y se abandonó), así que habría exigido un mapa de ids hardcodeado que crece
+  con cada guía nueva. `classifyContentType` sigue igual, como respaldo de los videos sin ficha.
+
+**Vistas a N HORAS y la segunda captura del día (dic 2026):** `viewsAtAgeHours`
+(`modules/analytics/timeseries.ts`, puro y testeado) estima las vistas a una edad en **horas**
+interpolando entre snapshots reales y **reporta cuánto interpoló**: `spanHours` (horas de verdad
+entre los dos puntos usados) y `basis` (`exact | interpolated | origin`). Motivo: con una
+captura diaria a las 08:00, la primera foto de un video de las 12:00 llega a las ~20 h y la de
+uno de las 19:00 a las ~13 h — "vistas al día 1" no es la misma edad para los dos, así que
+comparar horarios de publicación con eso mide el cron, no el contenido. `basis: "origin"` avisa
+cuando el corchete inferior es el cero de la publicación (estima edades anteriores a la 1.ª
+foto; subestima, porque la curva real es cóncava). `viewsAtAge` (en días) NO cambia: los
+benchmarks por cohorte y los breakouts conservan sus umbrales.
+- **Segunda captura: GitHub Action, no cron de Vercel** (`.github/workflows/capture-evening.yml`,
+  02:00 UTC = 20:00 CDMX, solo TikTok). El límite de 2 crons del plan Hobby es de crons
+  DECLARADOS en `vercel.json`, no de peticiones entrantes, así que una llamada externa añade la
+  captura sin consumir slot — y corre en la nube, no en la máquina del creador. `/api/cron/ingest`
+  acepta `?platform=tiktok|instagram` (repetible o separado por comas; sin el parámetro, ambas).
+  Solo TikTok porque son ~10 llamadas/cuenta y ~10 s: no toca el presupuesto de ~155 llamadas/hora
+  de IG. Con fotos a 08:00 y 20:00 el hueco de interpolación baja de 24 h a 12 h. Setup (variable
+  `APP_URL` + secreto `CRON_SECRET` del repo) en `docs/segunda-captura.md`.
+- **Seguidores con dos capturas al día**: `dailyFollowerDeltas` toma de cada día la lectura más
+  cercana a las 08:00 (`FOLLOWER_ANCHOR_HOUR`), no la última. Con la captura de las 20:00, "la
+  última del día" corría la ventana de seguidores 12 h respecto de la de vistas (lunes 20:00 →
+  martes 20:00 se atribuía al lunes).
+- **Nada de franjas mezclando cuentas**: sin `account`, `compare_groups` agrupa por (cuenta,
+  valor) y `get_growth_summary` da `bestPublishSlotByHistory` por cuenta — la mediana de una hora
+  dependía de QUÉ cuenta publicó en ella (QA de dic 2026).
+- **MCP `compare_groups`**: compara grupos de videos por `publishHour` (hora del creador),
+  `weekday`, `contentType` o `account` con **medianas** y vistas normalizadas por edad (24 h y
+  7 d), guardados por 1.000 vistas y engagement. Medianas porque los grupos son chicos (un
+  experimento de horarios son 4 videos por franja) y un viral arrastra cualquier promedio;
+  normalizadas por edad porque las vistas de por vida premian al video más viejo, así que
+  comparar franjas con totales mide qué franja se probó primero. Cada grupo reporta
+  `counted`/`missing` y da `median: null` por debajo de `minGroup` (default `MIN_COHORT` = 4) en
+  vez de rellenar. `get_video_stats` trae lo mismo por video (`viewsAt24h`, `viewsAt7d`).
+
+**Seguidores por cuenta y proyección (dic 2026):** `follower-report.ts` (`modules/analytics`,
+puro y testeado) arma por CUENTA los seguidores ganados por semana, **seguidores por cada 1.000
+vistas ganadas** (vistas de todo el catálogo de la cuenta esa semana) y una proyección a una meta
+(default `DEFAULT_FOLLOWER_GOAL` = 10.000) al ritmo de las últimas **2 y 4 semanas** — ritmo
+lineal entre la lectura más reciente y la última a ≥ N semanas, `null` si el ritmo es ≤ 0 o no hay
+historia tan larga (nada de "llegas en 400 años" ni de extrapolar 3 días). Lo exponen dos tools
+del MCP: `get_follower_report` y `get_follower_attribution` (la `attributeFollowers` que ya usaba la
+UI, con su aviso de correlación ≠ causalidad y `sharedWindow`). **Presupuesto**: leer la historia
+completa de snapshots de las 5 cuentas pasaba de 60 s, así que `readSnapshotSeries` acepta
+`capturedSince` y el reporte lee solo sus semanas + 1 de margen, que descarta con `sinceWeek`
+(el primer punto de una serie recortada no es la 1.ª foto: su "tramo 0" sale inflado y cae en la
+semana de publicación o en el margen). Verificado contra la lectura completa: mismas cifras.
+
+**Insights extra de Instagram (dic 2026):** el mismo `GET /{media}/insights` trae ahora `reach`,
+`ig_reels_avg_watch_time` e `ig_reels_video_view_total_time` (columnas nullables `reach`,
+`avg_watch_ms`, `total_watch_ms` en `ra_video_snapshots`; cero llamadas extra). Probado contra la
+cuenta real: **`follows` y `profile_visits` NO existen para REELS** (solo FEED/STORY) y **`reposts`
+no está soportado** — y si UNA métrica de la lista no aplica, Meta rechaza la llamada entera con
+#100, lo que dejaría a todos los Reels sin vistas. Por eso `fetchMediaInsights` reintenta con la
+lista base ante un #100 **que hable de métricas** (Meta también da #100 a un media borrado, y
+reintentar eso gastaba dos llamadas por Reel muerto) y recuerda el fallback el resto de la
+invocación. Además, un Reel cuyos insights fallan ya **no se guarda con 0 vistas** de relleno
+(`InstagramOverview.insightsFailed`): el panel lo pinta, la ingesta lo salta. `get_video_stats` devuelve `retention` (alcance, vistas por cuenta
+alcanzada y segundos medios de reproducción): la única señal de retención de una API oficial.
+
+**Comentarios de Instagram (dic 2026):** tabla `ra_video_comments` (upsert por id del
+comentario, NO snapshots) que llena `ingestion/comments.ts`: una llamada por Reel publicado en
+los últimos 14 días (50 comentarios top-level, los más recientes). Corre SOLO con
+`/api/cron/ingest?comments=instagram`, que pide la Action de las 20:00 — lejos de las ~155
+llamadas de las 08:00, porque el rate limit de IG es por hora rodante. **Trampa del permiso**:
+sin `instagram_business_manage_comments` Meta responde `data: []`, no un error; la captura lo
+detecta contrastando contra el `comments_count` de cada Reel (`permissionLikelyMissing`, puro
+en `modules/comments/text.ts`). Otra trampa: tras regenerar el token, cambiar la env var
+`INSTAGRAM_ACCESS_TOKEN` no hace nada (solo siembra la conexión la primera vez); el token nuevo
+se instala con `scripts/set-instagram-token.ts`. Pasos en `docs/permisos-instagram.md`. Si fallan TODAS
+las llamadas (token muerto, o Meta respondiendo el permiso con error) la captura da `ok: false`;
+la ruta rechaza `comments=instagram` junto con la ingesta de IG (juntas pasan del rate limit), y la
+Action imprime solo estados y conteos (logs públicos). MCP
+`search_comments`: filtro por texto y conteo de menciones por término (`terms`, p. ej. la lista
+de campeones), ignorando mayúsculas, acentos y apóstrofes. TikTok fuera: sin API de comentarios.
+
+**Import de TikTok Studio (dic 2026):** `scripts/import-studio.ts` (local, bun; `.zip`/`.xlsx`/
+`.csv`, dry-run por defecto, `--write`) guarda las descargas en `ra_studio_daily` (vistas
+oficiales, visitas al perfil, público nuevo/recurrente, seguidores; llave `(account_id, day)`),
+`ra_studio_follower_activity` (`(account_id, day, hour)`) y `ra_studio_demographics`. `exceljs` y
+`jszip` son **devDependencies** solo del script: nunca entran al bundle. **El formato NO está
+confirmado con archivos reales**: `modules/studio/parse.ts` (puro y testeado) reconoce cada
+columna por alias en inglés y español, decide el tipo por encabezados + nombre de archivo, y si
+no encaja **falla listando los encabezados que encontró** (con el primer archivo real se
+completan los alias). Dos trampas cubiertas: Studio omite el año ("November 30" → el año que deja
+la fecha en o antes de la descarga) y "Active followers" no debe caer en "Followers" (match exacto
+de alias). Cada tipo de descarga hace upsert SOLO de sus columnas (y solo de las celdas con número, agrupando
+por conjunto de columnas: PostgREST rellena con NULL lo que falte en un lote), así Overview no
+borra lo que dejó Viewers ese día ni un "--" pisa un valor. El import es **todo o nada**: si un
+archivo no se reconoce, no escribe ninguno. Otras trampas que cazó el QA de dic 2026: el orden
+DD/MM vs MM/DD se decide por COLUMNA (por celda, "05/11" salía 11 de mayo junto a un "25/11"
+correcto), "0.125" es una fracción, una fila "Total" no es un país, y si el nombre del archivo
+sugiere un tipo cuyas columnas no están, falla en vez de elegir otro. Lectura: `/growth` gana "Cuándo está conectada tu audiencia"
+(`growth/audience-activity.tsx`, no se pinta sin datos), y el MCP `get_audience_activity` y
+`get_studio_daily` (vistas oficiales junto al estimado por snapshots, `snapshotVsStudio`). **Lo que
+falta a propósito**: usar Studio como verdad DENTRO del Overview/timeline (reemplazar los días con
+fila de Studio). Se deja para cuando haya datos reales que validen el mapeo: meterlo sin datos
+habría tocado las formas cacheadas del Overview a ciegas. Guía en `docs/importar-studio.md`.
+
+**"Mejor día / mejor hora" = rendimiento histórico, NO audiencia conectada:** `bestBucket`
+(`insights.ts`) elige por **MEDIANA** de vistas y exige `BEST_BUCKET_MIN` (3) videos; con
+promedio, un solo viral se llevaba la franja y de ahí salía el célebre "domingo 1:00". `Bucket`
+lleva ahora `medianViews` además de `avgViews`. La zona horaria ya era correcta
+(`CREATOR_TIMEZONE`): el defecto era la métrica, no la zona. Las etiquetas de la UI dicen
+**"(histórico)"** en `/growth`, `/tiktok` e `/instagram`, y en el MCP `bestSlot` pasó a llamarse
+`bestPublishSlotByHistory` con su `n` y una nota. Lo que la pregunta de verdad pide —cuándo está
+conectada la audiencia— solo lo da el **FollowerActivity de TikTok Studio** (ninguna API oficial
+lo expone): ver "Import de TikTok Studio".
+
+**Deltas de vistas — el tramo publicación → 1.ª captura cuenta (dic 2026, leer antes de
+tocar cualquier suma de "ganadas"):** `buildTimeline` (`modules/analytics/timeline.ts`) es el
+**único** primitivo de deltas del proyecto. Hasta dic 2026 había TRES bucles independientes
+(`buildTimeline`, `gainedByMonth` en `insights.ts` y uno inline en `comparePlatforms`) y los
+tres arrancaban en el **segundo** snapshot de cada video, así que las vistas que un video juntó
+entre publicarse y su primera foto solo se usaban como sustraendo y no entraban en ningún
+periodo: **la suma por día daba ~46 % de lo real** (cruzado contra descargas de TikTok Studio) y
+un video con una sola foto aportaba cero. En @axelsine13 eran 3.07 M de 5.68 M vistas.
+- Ahora el **tramo 0** se atribuye al periodo de la **publicación** (misma regla de inicio de
+  ventana que el resto; si el reloj de la plataforma deja la publicación DESPUÉS de la foto, cae
+  en el bucket de la foto, nunca en el futuro). Con eso los meses jul–nov 2026 pasaron del
+  51-70 % al **91-105 %** de lo que reporta TikTok Studio; el resto se explica por el tope de
+  400 videos/cuenta y los borrados o pasados a privado.
+- `readSnapshotSeries` (`history.ts`) devuelve `VideoCalendarSeries[]` = `{ videoId,
+  publishedAt, points }`: la serie viaja **pareada** con su publicación. Antes seleccionaba solo
+  `id` de `ra_videos` y terminaba en `[...byVideo.values()]`, así que el dato no estaba sin usar,
+  **no estaba presente** — por eso el arreglo cambió la forma del dato y no solo el `i = 1`.
+- `gainedByMonth` + `MonthGained` se mudaron de `insights.ts` a `timeline.ts` y se derivan de
+  `buildTimeline`. Eso **unificó la atribución**: `gainedByMonth` usaba el mes donde TERMINA la
+  ventana, así que el Overview y `/growth` salían corridos una ventana entre sí.
+- Cada bucket lleva `viewsGainedEstimated` (la parte que viene del tramo 0): vistas reales, pero
+  sin observación de en qué día cayeron. La UI lo dice en vez de fingir precisión (nota en la
+  card de momentum de `/growth`; `viewsGainedEstimated` y `estimated` en el MCP).
+- **Invariante que faltaba y que hay que mantener** (`timeline.test.ts`): la suma de
+  `viewsGained` de todos los buckets == la suma del último snapshot de cada video. Es lo que
+  habría cazado el bug; con los datos reales cuadra exacto en las 5 cuentas.
+- Efecto de borde: el catálogo ahora reparte vistas hasta 2022 (el mes en que de verdad se
+  ganaron), así que la gráfica de momentum de `/growth` se acota a `MOMENTUM_MONTHS` (12) y lo
+  dice.
+
 **Overview (`/`, cross-platform por periodo, lee de Supabase):** ya NO lee TikTok en vivo. Usa
 `readOverviewSummary` (`modules/analytics/overview.ts`) sobre ambas plataformas. Selector de periodo
 **Semana/Mes** + navegación ◀▶ (`src/components/dashboard/period-nav.tsx`, solo query params
@@ -548,9 +724,10 @@ por tipo (iterando `groupByContentType`, dinámico — tipos nuevos aparecen sol
 `/video/{platform}/{id}`; badge con acento por plataforma). Se acota con el selector de cuenta
 global. La tabla "Rendimiento por tipo" de /growth enlaza al drill-down (`contentHref`).
 
-> Límite aceptado (IG y TikTok): el cron refresca hasta 90 Reels (`MAX_REELS` en
-> `modules/instagram/read.ts`, más la rotación) y 400 videos de TikTok por cuenta (20 páginas
-> × 20). La **curva** de lo más viejo se congela, pero sigue sumando en los totales con su último
+> Límite aceptado (IG y TikTok): el cron refresca los Reels de los últimos 30 días (hasta
+> `RECENT_MAX_REELS` = 100 en `ingestion/capture.ts`, más la rotación de 50) — el panel en vivo
+> muestra hasta `DASHBOARD_MAX_REELS` = 90 (`instagram/read.ts`) — y 400 videos de TikTok por
+> cuenta (20 páginas × 20). La **curva** de lo más viejo se congela, pero sigue sumando en los totales con su último
 > snapshot (ver `ra_video_latest_snapshot` en "Vista de Crecimiento").
 
 **Agent-ready (isitagentready.com, implementado):** endpoints públicos de descubrimiento para
@@ -767,7 +944,7 @@ src/
 > Ya aplicado en el proyecto `Axl-Projects`. Los tipos en `src/core/domain/models.ts` son la
 > fuente de verdad; el esquema los refleja. Todas las tablas llevan prefijo `ra_` (Postgres:
 > snake_case, sin guiones ni mayúsculas). Enums: `ra_platform` = `'tiktok' | 'instagram'`
-> y `ra_oauth_token_kind` (access/refresh). Las 5 primeras tablas son la analítica; las
+> y `ra_oauth_token_kind` (access/refresh). Las tablas no-`ra_oauth_*` son la analítica; las
 > `ra_oauth_*` son el authorization server del MCP (ver "Auth del MCP").
 
 Snapshots inmutables con timestamp; el histórico se construye acumulando filas.
@@ -778,7 +955,10 @@ Snapshots inmutables con timestamp; el histórico se construye acumulando filas.
 | `ra_connections` | tokens OAuth (sensible, solo service role) | `account_id`, `access_token`, `refresh_token`, `expires_at` |
 | `ra_account_snapshots` | métricas de cuenta en el tiempo | `account_id`, `captured_at`, `followers`, `total_views`, `total_likes` |
 | `ra_videos` | un video por plataforma | `account_id`, `platform`, `external_id`, `caption`, `hashtags text[]`, `published_at`, `url`, `duration_s` |
-| `ra_video_snapshots` | métricas de video en el tiempo | `video_id`, `captured_at`, `views`, `likes`, `comments`, `shares`, `saved` |
+| `ra_video_snapshots` | métricas de video en el tiempo | `video_id`, `captured_at`, `views`, `likes`, `comments`, `shares`, `saved`, `reach`/`avg_watch_ms`/`total_watch_ms` (solo IG) |
+| `ra_video_meta` | ficha editorial del vault (la escribe solo `scripts/import-vault.ts`) | `video_id`, `formato`, `voz`, `experimento`, `matched_by`, `confidence` |
+| `ra_video_comments` | comentarios top-level de Reels (upsert, no snapshots) | `external_id`, `video_id`, `text`, `username`, `like_count`, `commented_at` |
+| `ra_studio_daily` / `ra_studio_follower_activity` / `ra_studio_demographics` | descargas de TikTok Studio (solo `scripts/import-studio.ts`) | llave `(account_id, day[, hour])`; vistas oficiales, visitas al perfil, público nuevo/recurrente, seguidores activos por hora |
 | `ra_oauth_clients` | clientes registrados por DCR en el MCP | `client_id`, `client_name`, `redirect_uris` |
 | `ra_oauth_codes` | authorization codes de un solo uso | `code_hash`, `code_challenge`, `expires_at` |
 | `ra_oauth_tokens` | access/refresh **hasheados** del MCP | `token_hash`, `kind`, `client_id`, `resource`, `expires_at`, `revoked_at` |

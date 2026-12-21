@@ -252,6 +252,48 @@ export const TIMELINE: Chapter[] = [
         description:
           "La cuenta pasa a ser la unidad de lectura, caché y suma: un selector global elige \"Todas\" o una sola, y el Overview mensual trae el desglose por cuenta del reporte. Seguidores y benchmarks se calculan por cuenta antes de sumar; el digest y el MCP leen igual que el panel.",
         sha: "e5c2d3e",
+      },
+      {
+        date: "2026-12-03",
+        title: "Las vistas que nadie contaba",
+        description:
+          "Cruzar el panel contra las descargas de TikTok Studio delató que la suma de vistas por día era el 46 % de lo real: los tres cálculos de deltas arrancaban en la segunda captura, así que todo lo que un video juntaba antes de su primera foto no entraba en ningún día. Ahora ese tramo cuenta en el día de publicación, los meses cuadran al 91-105 % con Studio y un solo cálculo de deltas sirve a todo el panel.",
+        sha: "049ffce",
+      },
+      {
+        date: "2026-12-03",
+        title: "Comparar horarios sin que mienta el reloj",
+        description:
+          "Con una sola captura diaria, las \"vistas a 24 h\" de un video de las 12:00 y de uno de las 19:00 se estiman desde puntos muy distintos de su curva. Ahora el estimado va en horas y dice cuánto se interpoló, una GitHub Action añade una segunda captura a las 20:00 sin gastar un cron de Vercel, y una tool nueva compara grupos de videos por medianas. \"Mejor hora\" dejó de coronar un viral suelto.",
+        sha: "132a2bd",
+      },
+      {
+        date: "2026-12-03",
+        title: "El vault entra al análisis",
+        description:
+          "Con qué voz se narró un video y a qué experimento pertenece solo existía en las fichas de Obsidian; la API nunca lo supo. Un script las empareja con los videos ya capturados —por id cuando lo traen, por parecido de título y fecha cuando no— y marca como ambiguo lo que no puede afirmar. Desde entonces se puede preguntar si la voz propia rinde más que la de Dui.",
+        sha: "28e10a3",
+      },
+      {
+        date: "2026-12-03",
+        title: "Cuánto falta para los 10k",
+        description:
+          "Los seguidores ya se leen por cuenta y por semana, con cuántos trae cada 1.000 vistas y una fecha estimada para la meta al ritmo de las últimas dos y cuatro semanas, que se niega a proyectar si el ritmo es plano. En Instagram entraron el alcance y el tiempo medio de reproducción, la primera señal de retención que da una API oficial.",
+        sha: "65fed3f",
+      },
+      {
+        date: "2026-12-03",
+        title: "Lo que pide la audiencia",
+        description:
+          "Los comentarios de los Reels se guardan cada noche y se pueden buscar desde Claude, contando qué campeones nombra la gente para decidir la próxima guía. Como Meta responde vacío —no con un error— cuando falta el permiso, la captura lo detecta comparando contra el número de comentarios que dice tener cada Reel.",
+        sha: "0a34baa",
+      },
+      {
+        date: "2026-12-03",
+        title: "TikTok Studio entra a la base",
+        description:
+          "Las descargas semanales de Studio —vistas oficiales, visitas al perfil, público nuevo contra el que regresa y seguidores activos por hora— se importan con un script que, si no reconoce un archivo, dice qué columnas encontró en vez de adivinar. Con eso apareció por fin la respuesta honesta a \"mejor hora\": cuándo está conectada la audiencia.",
+        sha: "8547c91",
         tag: "Estás aquí",
       },
     ],

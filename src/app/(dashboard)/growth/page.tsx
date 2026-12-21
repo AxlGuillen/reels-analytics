@@ -32,6 +32,7 @@ import { getAccountScope, selectorProps } from "../account-scope";
 import { Suspense } from "react";
 import { PageTour } from "@/components/tour/page-tour";
 import { GrowthBodySkeleton } from "./growth-skeleton";
+import { AudienceActivityCard } from "./audience-activity";
 import { StatCard } from "@/components/dashboard/stat-card";
 import type { AccountSeries, ReadGrowthOptions } from "@/modules/analytics/history";
 import {
@@ -64,6 +65,9 @@ import { formatCount, formatDate, formatPercent } from "@/core/lib/format";
 
 /** Mínimo de videos para que un mes sea elegible como "mejor engagement". */
 const ENGAGEMENT_MIN_VIDEOS = 5;
+
+/** Meses visibles en la gráfica de momentum (la historia completa llega a 2022). */
+const MOMENTUM_MONTHS = 12;
 
 /** Elige el elemento con el mayor valor según `sel` (o undefined si está vacío). */
 function maxBy<T>(items: T[], sel: (item: T) => number): T | undefined {
@@ -210,10 +214,18 @@ async function GrowthBody({
 
   // Quick wins: momentum del catálogo, duración (solo TikTok) y caption.
   const momentum = await readMonthGainedCached(scope);
-  const momentumData: InsightDatum[] = momentum.map((m) => ({
+  // Solo los últimos meses: desde que el tramo publicación → 1.ª captura cuenta,
+  // el catálogo reparte vistas hasta 2022 (donde de verdad se ganaron) y la
+  // gráfica se volvía ilegible con una barra por mes de toda la historia.
+  const momentumShown = momentum.slice(-MOMENTUM_MONTHS);
+  const momentumData: InsightDatum[] = momentumShown.map((m) => ({
     label: m.label,
     value: m.gained,
   }));
+  // Parte que viene del tramo publicación → 1.ª captura: vistas reales, pero
+  // sin observación de en qué día cayeron (ver cabecera de timeline.ts).
+  const momentumEstimated = momentumShown.reduce((sum, m) => sum + m.estimated, 0);
+  const momentumOlder = momentum.length - momentumShown.length;
   const durationBuckets = viewsByDuration(videos);
   const durationCount = durationBuckets.reduce((sum, b) => sum + b.count, 0);
   const captions = captionStats(videos);
@@ -497,11 +509,22 @@ async function GrowthBody({
             </CardHeader>
             <CardContent className="space-y-2">
               <p className="text-muted-foreground text-xs">
-                Suma de los deltas entre snapshots: cuánto creció TODO tu
-                contenido cada mes (no solo lo publicado ese mes). Empieza a
-                contar desde que arrancó la ingesta.
+                Cuánto creció TODO tu contenido cada mes (no solo lo publicado
+                ese mes): los deltas entre snapshots, más lo que cada video juntó
+                entre publicarse y su primera captura.
+                {momentumOlder > 0
+                  ? ` Últimos ${MOMENTUM_MONTHS} meses (hay ${momentumOlder} anteriores).`
+                  : ""}
               </p>
               <InsightBarChart data={momentumData} valueLabel="vistas ganadas" />
+              {momentumEstimated > 0 && (
+                <p className="text-muted-foreground text-xs">
+                  Incluye {formatCount(momentumEstimated)} vistas del tramo entre
+                  publicar un video y su primera captura: son reales, pero no se
+                  observó en qué día cayeron. Pesan sobre todo en los meses
+                  anteriores al arranque de la ingesta.
+                </p>
+              )}
             </CardContent>
           </Card>
 
@@ -540,15 +563,27 @@ async function GrowthBody({
             <div className="grid grid-cols-2 gap-3 content-start">
               <Kpi tone="dark" label="Videos" value={formatCount(summary.totalVideos)} />
               <Kpi label="Vistas totales" value={formatCount(summary.totalViews)} />
+              {/* "Histórico": mide el rendimiento de lo PUBLICADO en esa
+                  franja, no cuándo está conectada tu audiencia (eso solo lo da
+                  el FollowerActivity de TikTok Studio). Mediana, no promedio:
+                  con promedio un solo viral se llevaba la franja. */}
               <Kpi
-                label="Mejor día"
+                label="Mejor día (histórico)"
                 value={bestDay ? bestDay.label : "—"}
-                hint={bestDay ? `${formatCount(Math.round(bestDay.avgViews))} vistas prom.` : undefined}
+                hint={
+                  bestDay
+                    ? `mediana ${formatCount(Math.round(bestDay.medianViews))} vistas · ${bestDay.count} videos`
+                    : undefined
+                }
               />
               <Kpi
-                label="Mejor hora"
+                label="Mejor hora (histórico)"
                 value={bestHour ? bestHour.label : "—"}
-                hint={bestHour ? `${formatCount(Math.round(bestHour.avgViews))} vistas prom.` : undefined}
+                hint={
+                  bestHour
+                    ? `mediana ${formatCount(Math.round(bestHour.medianViews))} vistas · ${bestHour.count} videos`
+                    : undefined
+                }
               />
               <Kpi
                 label="Engagement ponderado"
@@ -557,6 +592,9 @@ async function GrowthBody({
               />
             </div>
           </section>
+
+          {/* Actividad real de seguidores (TikTok Studio); no se pinta sin datos. */}
+          <AudienceActivityCard scope={scope} />
 
           {/* Formato y caption */}
           <section className="grid gap-4 lg:grid-cols-2">
