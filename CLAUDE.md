@@ -661,6 +661,17 @@ lleva ahora `medianViews` además de `avgViews`. La zona horaria ya era correcta
 conectada la audiencia— solo lo da el **FollowerActivity de TikTok Studio** (ninguna API oficial
 lo expone): ver "Import de TikTok Studio".
 
+**Widget de iPhone (dic 2026, `/api/public/widget` + `public/widget/`):** el widget de Claude vive
+en el teléfono; la app solo le da datos y fotos. El endpoint es **público a propósito** (nombre y
+seguidores de cada canal, ya públicos en TikTok; el código de un widget no debe llevar claves): no
+agregar ahí nada que no sea público. `widget-shape.ts` (puro, testeado) arma 15 lecturas diarias por
+canal con `dailyFollowerReadings` (la misma regla de las 08:00 que los deltas) y el widget calcula
+metas y porcentajes en el teléfono. Los canales son una **lista cerrada** (`WIDGET_CHANNELS`): una
+cuenta nueva no aparece sola, y además necesita sus 6 fotos (`<id>-{fondo,chica,vidrio,aro,cara}.jpg`
+y `<id>-busto.png`; el desenfoque y el desvanecido van dentro de la imagen porque un widget no puede
+dibujarlos). La forma del JSON y los nombres de las fotos son **contrato** con el widget ya instalado.
+El prompt con su código está en `docs/widget/prompt-widget.md`.
+
 **Deltas de vistas — el tramo publicación → 1.ª captura cuenta (dic 2026, leer antes de
 tocar cualquier suma de "ganadas"):** `buildTimeline` (`modules/analytics/timeline.ts`) es el
 **único** primitivo de deltas del proyecto. Hasta dic 2026 había TRES bucles independientes
