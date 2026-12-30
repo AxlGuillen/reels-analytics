@@ -30,23 +30,19 @@ export interface FollowerDelta {
 export const FOLLOWER_ANCHOR_HOUR = 8;
 
 /**
- * Deltas de seguidores entre días observados. De cada día toma la lectura más
- * cercana a las `FOLLOWER_ANCHOR_HOUR` (puede haber varias: cron de la mañana,
- * captura de las 20:00, botón) y resta contra el día observado anterior; si
- * hubo hueco, `spanDays` lo delata en vez de repartir a ciegas.
+ * Una lectura de seguidores por día observado, en orden: la más cercana a las
+ * `FOLLOWER_ANCHOR_HOUR` (puede haber varias: cron de la mañana, captura de las
+ * 20:00, botón).
  *
  * Antes tomaba la ÚLTIMA lectura del día. Con un solo cron a las 08:00 daba lo
  * mismo, pero con la captura de las 20:00 (dic 2026) la ventana atribuida al
  * lunes pasaba a ser lunes 20:00 → martes 20:00: 20 de sus 24 horas eran del
  * martes, y quedaba 12 h corrida respecto de las vistas.
- *
- * Atribución: al día donde INICIA la ventana (la observación anterior), igual
- * que los deltas de vistas en `timeline.ts`.
  */
-export function dailyFollowerDeltas(
+export function dailyFollowerReadings(
   points: { capturedAt: Date; followers: number | null }[],
   timeZone = CREATOR_TIMEZONE,
-): FollowerDelta[] {
+): { day: string; followers: number }[] {
   const byDay = new Map<string, { distance: number; t: number; followers: number }>();
   for (const p of points) {
     if (p.followers === null) continue;
@@ -64,16 +60,33 @@ export function dailyFollowerDeltas(
     }
   }
 
-  const days = [...byDay.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+  return [...byDay.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([day, { followers }]) => ({ day, followers }));
+}
+
+/**
+ * Deltas de seguidores entre días observados (`dailyFollowerReadings`): resta
+ * cada lectura contra la del día observado anterior; si hubo hueco, `spanDays`
+ * lo delata en vez de repartir a ciegas.
+ *
+ * Atribución: al día donde INICIA la ventana (la observación anterior), igual
+ * que los deltas de vistas en `timeline.ts`.
+ */
+export function dailyFollowerDeltas(
+  points: { capturedAt: Date; followers: number | null }[],
+  timeZone = CREATOR_TIMEZONE,
+): FollowerDelta[] {
+  const days = dailyFollowerReadings(points, timeZone);
   const deltas: FollowerDelta[] = [];
   for (let i = 1; i < days.length; i++) {
-    const [day, current] = days[i];
-    const [prevDay, previous] = days[i - 1];
+    const current = days[i];
+    const previous = days[i - 1];
     deltas.push({
-      day: prevDay,
+      day: previous.day,
       delta: current.followers - previous.followers,
       // Las claves YYYY-MM-DD se parsean como UTC: la resta da días calendario.
-      spanDays: Math.round((Date.parse(day) - Date.parse(prevDay)) / DAY_MS),
+      spanDays: Math.round((Date.parse(current.day) - Date.parse(previous.day)) / DAY_MS),
     });
   }
   return deltas;
