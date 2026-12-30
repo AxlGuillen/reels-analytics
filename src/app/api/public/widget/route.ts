@@ -4,9 +4,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Datos del widget de iPhone. Sin credencial a propósito: solo expone nombre y
- * seguidores de cada canal, que ya son públicos en TikTok, y un widget de Claude
- * no debe llevar claves en su código. No agregar aquí nada que no sea público.
+ * Datos del widget de iPhone. Sin credencial a propósito: solo expone nombre,
+ * seguidores y vistas ganadas por día de cada canal (salen de contadores que
+ * TikTok ya muestra a cualquiera), y un widget de Claude no debe llevar claves en
+ * su código. No agregar aquí nada que no se pueda ver desde fuera.
  */
 export async function GET() {
   try {
